@@ -305,7 +305,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private fun applyNormalizationForCurrentMedia() {
         audioPipeline.normalizationGain = NormalizationGain.effectiveGain(
             enabled = appPreferences.audioNormalizationEnabled,
-            item = mediaSourceOrNull?.item,
+            gainDb = mediaSourceOrNull?.normalizationGainDb,
         )
     }
 

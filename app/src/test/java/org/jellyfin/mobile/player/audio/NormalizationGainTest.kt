@@ -1,20 +1,30 @@
 package org.jellyfin.mobile.player.audio
 
 import io.kotest.matchers.shouldBe
+import kotlinx.serialization.json.Json
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.junit.jupiter.api.Test
 
 class NormalizationGainTest {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun decodeItem(normalizationGain: Float? = null): BaseItemDto {
+        val gainField = normalizationGain?.let { ""","NormalizationGain":$it""" } ?: ""
+        return json.decodeFromString(
+            """{"Id":"00000000-0000-0000-0000-000000000001","Type":"Movie","Name":"Test"$gainField}""",
+        )
+    }
+
     @Test
     fun `fromItem returns normalization gain when present`() {
-        val item = BaseItemDto(normalizationGain = -3.5f)
+        val item = decodeItem(normalizationGain = -3.5f)
         NormalizationGain.fromItem(item) shouldBe -3.5f
     }
 
     @Test
     fun `fromItem returns null when item or gain is missing`() {
         NormalizationGain.fromItem(null) shouldBe null
-        NormalizationGain.fromItem(BaseItemDto()) shouldBe null
+        NormalizationGain.fromItem(decodeItem()) shouldBe null
     }
 
     @Test
@@ -26,14 +36,12 @@ class NormalizationGainTest {
 
     @Test
     fun `effectiveGain returns null when disabled`() {
-        val item = BaseItemDto(normalizationGain = -3.5f)
-        NormalizationGain.effectiveGain(enabled = false, item) shouldBe null
+        NormalizationGain.effectiveGain(enabled = false, gainDb = -3.5f) shouldBe null
     }
 
     @Test
     fun `effectiveGain returns gain when enabled and metadata exists`() {
-        val item = BaseItemDto(normalizationGain = -3.5f)
-        NormalizationGain.effectiveGain(enabled = true, item) shouldBe -3.5f
+        NormalizationGain.effectiveGain(enabled = true, gainDb = -3.5f) shouldBe -3.5f
     }
 
     @Test
