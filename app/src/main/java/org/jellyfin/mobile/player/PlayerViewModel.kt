@@ -42,6 +42,7 @@ import org.jellyfin.mobile.player.interaction.PlayerEvent
 import org.jellyfin.mobile.player.interaction.PlayerLifecycleObserver
 import org.jellyfin.mobile.player.interaction.PlayerMediaSessionCallback
 import org.jellyfin.mobile.player.interaction.PlayerNotificationHelper
+import org.jellyfin.mobile.player.audio.ExoPlayerAudioPipeline
 import org.jellyfin.mobile.player.mediasegments.MediaSegmentAction
 import org.jellyfin.mobile.player.mediasegments.MediaSegmentRepository
 import org.jellyfin.mobile.player.queue.QueueManager
@@ -105,6 +106,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private val appPreferences: AppPreferences by inject()
     private val lifecycleObserver = PlayerLifecycleObserver(this)
     private val audioManager: AudioManager by lazy { getApplication<Application>().getSystemService()!! }
+    private val audioPipeline = ExoPlayerAudioPipeline()
     val notificationHelper: PlayerNotificationHelper by lazy { PlayerNotificationHelper(this) }
 
     // Media source handling
@@ -291,11 +293,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         notificationHelper.dismissNotification()
         mediaSession.isActive = false
         mediaSession.release()
+        audioPipeline.release()
         playerOrNull?.run {
             removeListener(this@PlayerViewModel)
             release()
         }
         _player.value = null
+    }
+
+    private fun applyNormalizationForCurrentMedia() {
+        audioPipeline.normalizationGain = mediaSourceOrNull?.normalizationGainDb
     }
 
     fun load(jellyfinMediaSource: JellyfinMediaSource, exoMediaSource: MediaSource, playWhenReady: Boolean) {
@@ -312,6 +319,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         applyMediaSegments(jellyfinMediaSource)
 
         player.playWhenReady = playWhenReady
+
+        applyNormalizationForCurrentMedia()
 
         mediaSession.setMetadata(jellyfinMediaSource.toMediaMetadata())
 
@@ -768,6 +777,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         super.onPositionDiscontinuity(oldPosition, newPosition, reason)
         playerOrNull?.setWatchedChapterMarkings()
         playerOrNull?.updateSkipMediaSegmentButton()
+    }
+
+    override fun onAudioSessionIdChanged(audioSessionId: Int) {
+        audioPipeline.setAudioSessionId(audioSessionId)
+        applyNormalizationForCurrentMedia()
     }
 
     override fun onPlayerError(error: PlaybackException) {

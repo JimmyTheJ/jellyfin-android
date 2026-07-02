@@ -2,6 +2,7 @@ package org.jellyfin.mobile.player.source
 
 import android.content.Context
 import org.jellyfin.mobile.R
+import org.jellyfin.mobile.player.audio.NormalizationGain
 import org.jellyfin.mobile.player.deviceprofile.CodecHelpers
 import org.jellyfin.mobile.utils.Constants
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -25,6 +26,10 @@ sealed class JellyfinMediaSource(
     val id: String = requireNotNull(sourceInfo.id) { "Media source has no id" }
 
     abstract val playMethod: PlayMethod
+
+    /** Server-measured loudness gain in dB, when the library loudness scan has run for this item. */
+    val normalizationGainDb: Float?
+        get() = NormalizationGain.fromItem(item)
 
     var startTime: Duration = playbackDetails?.startTime ?: Duration.ZERO
     val runTime: Duration = sourceInfo.runTimeTicks?.ticks ?: Duration.ZERO
