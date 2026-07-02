@@ -14,6 +14,12 @@ object NormalizationGain {
      */
     fun fromItem(item: BaseItemDto?): Float? = item?.normalizationGain
 
+    /**
+     * Gain to apply during playback, or null when normalization is disabled or no metadata exists.
+     */
+    fun effectiveGain(enabled: Boolean, item: BaseItemDto?): Float? =
+        if (enabled) fromItem(item) else null
+
     fun clampGainDb(gainDb: Float): Float = gainDb.coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
 
     /**

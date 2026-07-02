@@ -25,6 +25,18 @@ class NormalizationGainTest {
     }
 
     @Test
+    fun `effectiveGain returns null when disabled`() {
+        val item = BaseItemDto(normalizationGain = -3.5f)
+        NormalizationGain.effectiveGain(enabled = false, item) shouldBe null
+    }
+
+    @Test
+    fun `effectiveGain returns gain when enabled and metadata exists`() {
+        val item = BaseItemDto(normalizationGain = -3.5f)
+        NormalizationGain.effectiveGain(enabled = true, item) shouldBe -3.5f
+    }
+
+    @Test
     fun `toTargetMillibels converts decibels to millibels`() {
         NormalizationGain.toTargetMillibels(-3.5f) shouldBe -350
         NormalizationGain.toTargetMillibels(0f) shouldBe 0

@@ -43,6 +43,7 @@ import org.jellyfin.mobile.player.interaction.PlayerLifecycleObserver
 import org.jellyfin.mobile.player.interaction.PlayerMediaSessionCallback
 import org.jellyfin.mobile.player.interaction.PlayerNotificationHelper
 import org.jellyfin.mobile.player.audio.ExoPlayerAudioPipeline
+import org.jellyfin.mobile.player.audio.NormalizationGain
 import org.jellyfin.mobile.player.mediasegments.MediaSegmentAction
 import org.jellyfin.mobile.player.mediasegments.MediaSegmentRepository
 import org.jellyfin.mobile.player.queue.QueueManager
@@ -302,7 +303,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     private fun applyNormalizationForCurrentMedia() {
-        audioPipeline.normalizationGain = mediaSourceOrNull?.normalizationGainDb
+        audioPipeline.normalizationGain = NormalizationGain.effectiveGain(
+            enabled = appPreferences.audioNormalizationEnabled,
+            item = mediaSourceOrNull?.item,
+        )
     }
 
     fun load(jellyfinMediaSource: JellyfinMediaSource, exoMediaSource: MediaSource, playWhenReady: Boolean) {

@@ -128,6 +128,14 @@ class AppPreferences(context: Context) {
     val exoPlayerNetworkBuffer: String
         get() = sharedPreferences.getString(Constants.PREF_EXOPLAYER_NETWORK_BUFFER, Constants.NETWORK_BUFFER_AUTO)!!
 
+    var audioNormalizationEnabled: Boolean
+        get() = sharedPreferences.getBoolean(Constants.PREF_AUDIO_NORMALIZATION, false)
+        set(value) {
+            sharedPreferences.edit {
+                putBoolean(Constants.PREF_AUDIO_NORMALIZATION, value)
+            }
+        }
+
     @ExternalPlayerPackage
     var externalPlayerApp: String
         get() = sharedPreferences.getString(Constants.PREF_EXTERNAL_PLAYER_APP, ExternalPlayerPackage.SYSTEM_DEFAULT)!!
