@@ -12,6 +12,13 @@ plugins {
     alias(libs.plugins.android.junit5)
 }
 
+val devBuildRequested = gradle.startParameter.taskNames.any { task ->
+    task.contains("devApk", ignoreCase = true) || task.contains("recordDevBuild", ignoreCase = true)
+}
+if (devBuildRequested) {
+    DevBuildMetadata.ensureVersionFile(project)
+}
+
 detekt {
     buildUponDefaultConfig = true
     ignoreFailures = true
@@ -213,6 +220,36 @@ tasks {
             showCauses = true
             showStackTraces = true
         }
+    }
+
+    register("recordDevBuild") {
+        group = "jellyfin"
+        description = "Assemble proprietary debug APK and write metadata to ~/.jellyfin-android-dev/"
+        dependsOn("assembleProprietaryDebug")
+        doLast {
+            val versionName = android.defaultConfig.versionName ?: error("versionName missing")
+            val versionCode = android.defaultConfig.versionCode ?: error("versionCode missing")
+            val apkDir = layout.buildDirectory.dir("outputs/apk/proprietary/debug").get().asFile
+            val apkFile = apkDir.listFiles()
+                ?.filter { it.extension == "apk" }
+                ?.maxByOrNull { it.lastModified() }
+                ?: error("No proprietary debug APK found in $apkDir")
+
+            DevBuildMetadata.recordDevBuild(
+                project = project,
+                versionName = versionName,
+                versionCode = versionCode,
+                apkFile = apkFile,
+                variant = "debug",
+                flavor = "proprietary",
+            )
+        }
+    }
+
+    register("devApk") {
+        group = "jellyfin"
+        description = "Build dev APK (proprietary debug) and record version metadata locally"
+        dependsOn("recordDevBuild")
     }
 
     register("versionTxt") {
