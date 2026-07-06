@@ -114,7 +114,14 @@
     <string name="pref_exoplayer_direct_play_ass_summary">Prevent transcoding and show subtitles with basic styling only. Advanced subtitle styling will not be available if enabled.</string>
     <string name="pref_exoplayer_network_buffer">Playback buffer size</string>
     <string name="pref_audio_normalization">Audio normalization</string>
-    <string name="pref_audio_normalization_summary">Apply server-measured loudness gain so quiet scenes stay audible and loud scenes do not peak. Requires the server loudness scan and decoded audio playback.</string>
+    <string name="pref_audio_normalization_summary">Normalize loudness so quiet scenes stay audible and loud scenes do not peak. When the server has analyzed a file, precise static gain is used; otherwise the selected profile applies real-time compression. Requires decoded audio and the integrated ExoPlayer. Applies on the next played item.</string>
+    <string name="audio_normalization_off">Off</string>
+    <string name="audio_normalization_light">Light (loudness leveling)</string>
+    <string name="audio_normalization_light_summary">Gentle leveling when server loudness data is unavailable</string>
+    <string name="audio_normalization_tv_movies">TV &amp; movies (dynamic range compression)</string>
+    <string name="audio_normalization_tv_movies_summary">Moderate compression for movies and TV shows without server scan data</string>
+    <string name="audio_normalization_night_mode">Night mode (maximum compression)</string>
+    <string name="audio_normalization_night_mode_summary">Strongest compression for very quiet listening environments</string>
     <string name="network_buffer_auto">Auto</string>
     <string name="network_buffer_auto_description">Default buffer, suitable for most playback scenarios</string>
     <string name="network_buffer_large">Large</string>

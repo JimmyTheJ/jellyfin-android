@@ -42,6 +42,7 @@ object Constants {
     const val PREF_EXOPLAYER_DIRECT_PLAY_ASS = "pref_exoplayer_direct_play_ass"
     const val PREF_EXOPLAYER_NETWORK_BUFFER = "pref_exoplayer_network_buffer"
     const val PREF_AUDIO_NORMALIZATION = "pref_audio_normalization"
+    const val PREF_AUDIO_NORMALIZATION_MODE = "pref_audio_normalization_mode"
     const val NETWORK_BUFFER_AUTO = "auto"
     const val NETWORK_BUFFER_LARGE = "large"
     const val NETWORK_BUFFER_EXTRA_LARGE = "extra_large"

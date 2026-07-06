@@ -7,6 +7,7 @@ import androidx.core.content.edit
 import org.jellyfin.mobile.downloads.DownloadMethod
 import org.jellyfin.mobile.player.mediasegments.MediaSegmentAction
 import org.jellyfin.mobile.player.mediasegments.toMediaSegmentActionsString
+import org.jellyfin.mobile.player.audio.AudioNormalizationMode
 import org.jellyfin.mobile.settings.ExternalPlayerPackage
 import org.jellyfin.mobile.settings.VideoPlayerType
 import org.jellyfin.mobile.utils.Constants
@@ -128,11 +129,22 @@ class AppPreferences(context: Context) {
     val exoPlayerNetworkBuffer: String
         get() = sharedPreferences.getString(Constants.PREF_EXOPLAYER_NETWORK_BUFFER, Constants.NETWORK_BUFFER_AUTO)!!
 
-    var audioNormalizationEnabled: Boolean
-        get() = sharedPreferences.getBoolean(Constants.PREF_AUDIO_NORMALIZATION, false)
+    var audioNormalizationMode: String
+        get() {
+            if (sharedPreferences.contains(Constants.PREF_AUDIO_NORMALIZATION_MODE)) {
+                return sharedPreferences.getString(Constants.PREF_AUDIO_NORMALIZATION_MODE, AudioNormalizationMode.OFF)!!
+            }
+            // Migrate legacy on/off preference
+            return if (sharedPreferences.getBoolean(Constants.PREF_AUDIO_NORMALIZATION, false)) {
+                AudioNormalizationMode.TV_MOVIES
+            } else {
+                AudioNormalizationMode.OFF
+            }
+        }
         set(value) {
             sharedPreferences.edit {
-                putBoolean(Constants.PREF_AUDIO_NORMALIZATION, value)
+                putString(Constants.PREF_AUDIO_NORMALIZATION_MODE, value)
+                remove(Constants.PREF_AUDIO_NORMALIZATION)
             }
         }
 

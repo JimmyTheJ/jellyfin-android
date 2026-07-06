@@ -15,10 +15,13 @@ object NormalizationGain {
     fun fromItem(item: BaseItemDto?): Float? = item?.normalizationGain
 
     /**
-     * Gain to apply during playback, or null when normalization is disabled or no metadata exists.
+     * Static server gain to apply, or null when normalization is off or realtime fallback should be used.
      */
-    fun effectiveGain(enabled: Boolean, gainDb: Float?): Float? =
-        if (enabled) gainDb else null
+    fun effectiveGain(mode: String, gainDb: Float?): Float? =
+        if (AudioNormalizationMode.isEnabled(mode)) gainDb else null
+
+    fun usesRealtimeFallback(mode: String, gainDb: Float?): Boolean =
+        AudioNormalizationMode.isEnabled(mode) && gainDb == null
 
     fun clampGainDb(gainDb: Float): Float = gainDb.coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
 

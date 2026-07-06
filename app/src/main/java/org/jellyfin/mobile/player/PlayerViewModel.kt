@@ -42,8 +42,8 @@ import org.jellyfin.mobile.player.interaction.PlayerEvent
 import org.jellyfin.mobile.player.interaction.PlayerLifecycleObserver
 import org.jellyfin.mobile.player.interaction.PlayerMediaSessionCallback
 import org.jellyfin.mobile.player.interaction.PlayerNotificationHelper
-import org.jellyfin.mobile.player.audio.ExoPlayerAudioPipeline
-import org.jellyfin.mobile.player.audio.NormalizationGain
+import org.jellyfin.mobile.player.audio.AudioNormalizationMode
+import org.jellyfin.mobile.player.audio.AudioNormalizationPipeline
 import org.jellyfin.mobile.player.mediasegments.MediaSegmentAction
 import org.jellyfin.mobile.player.mediasegments.MediaSegmentRepository
 import org.jellyfin.mobile.player.queue.QueueManager
@@ -107,7 +107,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private val appPreferences: AppPreferences by inject()
     private val lifecycleObserver = PlayerLifecycleObserver(this)
     private val audioManager: AudioManager by lazy { getApplication<Application>().getSystemService()!! }
-    private val audioPipeline = ExoPlayerAudioPipeline()
+    private val audioPipeline = AudioNormalizationPipeline()
     val notificationHelper: PlayerNotificationHelper by lazy { PlayerNotificationHelper(this) }
 
     // Media source handling
@@ -303,10 +303,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     private fun applyNormalizationForCurrentMedia() {
-        audioPipeline.normalizationGain = NormalizationGain.effectiveGain(
-            enabled = appPreferences.audioNormalizationEnabled,
-            gainDb = mediaSourceOrNull?.normalizationGainDb,
+        audioPipeline.configure(
+            mode = appPreferences.audioNormalizationMode,
+            serverGainDb = mediaSourceOrNull?.normalizationGainDb,
         )
+    }
+
+    fun refreshAudioNormalization() {
+        applyNormalizationForCurrentMedia()
     }
 
     fun load(jellyfinMediaSource: JellyfinMediaSource, exoMediaSource: MediaSource, playWhenReady: Boolean) {

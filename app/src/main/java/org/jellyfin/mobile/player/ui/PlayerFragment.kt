@@ -236,6 +236,8 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         // If playback ended during picture in picture we'll return to the main app when PiP is closed
         if (viewModel.playerOrNull == null) {
             parentFragmentManager.popBackStack()
+        } else {
+            viewModel.refreshAudioNormalization()
         }
     }
 

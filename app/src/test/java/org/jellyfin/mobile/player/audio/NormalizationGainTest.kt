@@ -35,13 +35,20 @@ class NormalizationGainTest {
     }
 
     @Test
-    fun `effectiveGain returns null when disabled`() {
-        NormalizationGain.effectiveGain(enabled = false, gainDb = -3.5f) shouldBe null
+    fun `effectiveGain returns null when mode is off`() {
+        NormalizationGain.effectiveGain(AudioNormalizationMode.OFF, -3.5f) shouldBe null
     }
 
     @Test
-    fun `effectiveGain returns gain when enabled and metadata exists`() {
-        NormalizationGain.effectiveGain(enabled = true, gainDb = -3.5f) shouldBe -3.5f
+    fun `effectiveGain returns gain when mode enabled and metadata exists`() {
+        NormalizationGain.effectiveGain(AudioNormalizationMode.TV_MOVIES, -3.5f) shouldBe -3.5f
+    }
+
+    @Test
+    fun `usesRealtimeFallback when mode enabled but no server gain`() {
+        NormalizationGain.usesRealtimeFallback(AudioNormalizationMode.NIGHT_MODE, null) shouldBe true
+        NormalizationGain.usesRealtimeFallback(AudioNormalizationMode.OFF, null) shouldBe false
+        NormalizationGain.usesRealtimeFallback(AudioNormalizationMode.TV_MOVIES, -2f) shouldBe false
     }
 
     @Test

@@ -27,6 +27,7 @@ import org.jellyfin.mobile.app.AppPreferences
 import org.jellyfin.mobile.app.StorageManager
 import org.jellyfin.mobile.databinding.FragmentSettingsBinding
 import org.jellyfin.mobile.downloads.DownloadMethod
+import org.jellyfin.mobile.player.audio.AudioNormalizationMode
 import org.jellyfin.mobile.utils.BackPressInterceptor
 import org.jellyfin.mobile.utils.Constants
 import org.jellyfin.mobile.utils.applyWindowInsetsAsMargins
@@ -61,7 +62,7 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
     private lateinit var horizontalGesturePreference: Preference
     private lateinit var directPlayAssPreference: Preference
     private lateinit var networkBufferPreference: Preference
-    private lateinit var audioNormalizationPreference: CheckBoxPreference
+    private lateinit var audioNormalizationPreference: Preference
     private lateinit var externalPlayerChoicePreference: Preference
     private lateinit var downloadLocationPreference: Preference
 
@@ -197,9 +198,30 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
             initialSelection = Constants.NETWORK_BUFFER_AUTO
             enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER
         }
-        audioNormalizationPreference = checkBox(Constants.PREF_AUDIO_NORMALIZATION) {
+        audioNormalizationPreference = singleChoice(
+            Constants.PREF_AUDIO_NORMALIZATION_MODE,
+            listOf(
+                SelectionItem(AudioNormalizationMode.OFF, R.string.audio_normalization_off),
+                SelectionItem(
+                    AudioNormalizationMode.LIGHT,
+                    R.string.audio_normalization_light,
+                    R.string.audio_normalization_light_summary,
+                ),
+                SelectionItem(
+                    AudioNormalizationMode.TV_MOVIES,
+                    R.string.audio_normalization_tv_movies,
+                    R.string.audio_normalization_tv_movies_summary,
+                ),
+                SelectionItem(
+                    AudioNormalizationMode.NIGHT_MODE,
+                    R.string.audio_normalization_night_mode,
+                    R.string.audio_normalization_night_mode_summary,
+                ),
+            ),
+        ) {
             titleRes = R.string.pref_audio_normalization
             summaryRes = R.string.pref_audio_normalization_summary
+            initialSelection = AudioNormalizationMode.OFF
             enabled = appPreferences.videoPlayerType == VideoPlayerType.EXO_PLAYER
         }
 
