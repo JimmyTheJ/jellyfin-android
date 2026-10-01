@@ -7,8 +7,10 @@ import timber.log.Timber
 /**
  * Applies audio normalization for ExoPlayer playback.
  *
- * When the server provides [NormalizationGain], a static [LoudnessEnhancer] gain is used.
- * Otherwise the selected [mode] drives real-time compression via [AudioRealtimeDynamics].
+ * Light and TV & movies use a static [LoudnessEnhancer] gain when the server provides
+ * [NormalizationGain], and real-time compression otherwise.
+ * Night mode uses the server's audio compressor when the stream was encoded with it,
+ * and otherwise always uses real-time compression.
  */
 class AudioNormalizationPipeline {
     private var loudnessEnhancer: LoudnessEnhancer? = null
@@ -16,10 +18,12 @@ class AudioNormalizationPipeline {
     private var audioSessionId: Int = 0
     private var mode: String = AudioNormalizationMode.OFF
     private var serverGainDb: Float? = null
+    private var serverNightCompression: Boolean = false
 
-    fun configure(mode: String, serverGainDb: Float?) {
+    fun configure(mode: String, serverGainDb: Float?, serverNightCompression: Boolean = false) {
         this.mode = mode
         this.serverGainDb = serverGainDb
+        this.serverNightCompression = serverNightCompression
         apply()
     }
 
@@ -38,6 +42,7 @@ class AudioNormalizationPipeline {
         audioSessionId = 0
         mode = AudioNormalizationMode.OFF
         serverGainDb = null
+        serverNightCompression = false
     }
 
     private fun releaseEffects() {
@@ -54,6 +59,11 @@ class AudioNormalizationPipeline {
 
         if (!AudioNormalizationMode.isEnabled(mode)) {
             Timber.d("Audio normalization disabled")
+            return
+        }
+
+        if (NormalizationGain.suppressesLocalProcessing(mode, serverNightCompression)) {
+            Timber.i("Using server night audio compression")
             return
         }
 

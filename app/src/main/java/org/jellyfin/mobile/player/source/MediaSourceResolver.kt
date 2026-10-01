@@ -6,12 +6,14 @@ import org.jellyfin.mobile.player.PlayerException
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.exception.ApiClientException
 import org.jellyfin.sdk.api.client.extensions.mediaInfoApi
+import org.jellyfin.sdk.api.client.extensions.post
 import org.jellyfin.sdk.api.client.extensions.userLibraryApi
 import org.jellyfin.sdk.api.operations.MediaInfoApi
 import org.jellyfin.sdk.api.operations.UserLibraryApi
 import org.jellyfin.sdk.model.api.DeviceProfile
 import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.PlaybackInfoDto
+import org.jellyfin.sdk.model.api.PlaybackInfoResponse
 import org.jellyfin.sdk.model.extensions.inWholeTicks
 import org.jellyfin.sdk.model.serializer.toUUIDOrNull
 import timber.log.Timber
@@ -34,28 +36,27 @@ class MediaSourceResolver(private val apiClient: ApiClient) {
         autoOpenLiveStream: Boolean = true,
         enableDirectPlay: Boolean? = null,
         enableDirectStream: Boolean? = null,
+        audioCompression: String? = null,
     ): Result<RemoteJellyfinMediaSource> {
         // Load media source info
         val playSessionId: String
         val mediaSourceInfo: MediaSourceInfo = try {
+            val playbackInfo = PlaybackInfoDto(
+                // We need to remove the dashes so that the server can find the correct media source.
+                // And if we didn't pass the mediaSourceId, our stream indices would silently get ignored.
+                // https://github.com/jellyfin/jellyfin/blob/9a35fd673203cfaf0098138b2768750f4818b3ab/Jellyfin.Api/Helpers/MediaInfoHelper.cs#L196-L201
+                mediaSourceId = mediaSourceId ?: itemId.toString().replace("-", ""),
+                deviceProfile = deviceProfile,
+                maxStreamingBitrate = maxStreamingBitrate,
+                startTimeTicks = startTime?.inWholeTicks,
+                audioStreamIndex = audioStreamIndex,
+                subtitleStreamIndex = subtitleStreamIndex,
+                autoOpenLiveStream = autoOpenLiveStream,
+                enableDirectPlay = enableDirectPlay,
+                enableDirectStream = enableDirectStream,
+            )
             val response = withContext(Dispatchers.IO) {
-                mediaInfoApi.getPostedPlaybackInfo(
-                    itemId = itemId,
-                    data = PlaybackInfoDto(
-                        // We need to remove the dashes so that the server can find the correct media source.
-                        // And if we didn't pass the mediaSourceId, our stream indices would silently get ignored.
-                        // https://github.com/jellyfin/jellyfin/blob/9a35fd673203cfaf0098138b2768750f4818b3ab/Jellyfin.Api/Helpers/MediaInfoHelper.cs#L196-L201
-                        mediaSourceId = mediaSourceId ?: itemId.toString().replace("-", ""),
-                        deviceProfile = deviceProfile,
-                        maxStreamingBitrate = maxStreamingBitrate,
-                        startTimeTicks = startTime?.inWholeTicks,
-                        audioStreamIndex = audioStreamIndex,
-                        subtitleStreamIndex = subtitleStreamIndex,
-                        autoOpenLiveStream = autoOpenLiveStream,
-                        enableDirectPlay = enableDirectPlay,
-                        enableDirectStream = enableDirectStream,
-                    ),
-                ).content
+                postPlaybackInfo(itemId, playbackInfo, audioCompression)
             }
 
             playSessionId = response.playSessionId ?: return Result.failure(PlayerException.UnsupportedContent())
@@ -95,5 +96,22 @@ class MediaSourceResolver(private val apiClient: ApiClient) {
             Timber.e(e, "Cannot create JellyfinMediaSource")
             Result.failure(PlayerException.UnsupportedContent(e))
         }
+    }
+
+    private suspend fun postPlaybackInfo(
+        itemId: UUID,
+        playbackInfo: PlaybackInfoDto,
+        audioCompression: String?,
+    ): PlaybackInfoResponse {
+        if (audioCompression.isNullOrEmpty()) {
+            return mediaInfoApi.getPostedPlaybackInfo(itemId = itemId, data = playbackInfo).content
+        }
+
+        Timber.i("Requesting server audio compression $audioCompression")
+        return apiClient.post<PlaybackInfoResponse>(
+            pathTemplate = "/Items/{itemId}/PlaybackInfo",
+            pathParameters = mapOf("itemId" to itemId),
+            requestBody = PlaybackInfoRequest.body(playbackInfo, audioCompression),
+        ).content
     }
 }

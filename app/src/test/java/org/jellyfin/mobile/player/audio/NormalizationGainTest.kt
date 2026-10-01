@@ -45,10 +45,32 @@ class NormalizationGainTest {
     }
 
     @Test
+    fun `effectiveGain ignores metadata for night mode`() {
+        NormalizationGain.effectiveGain(AudioNormalizationMode.NIGHT_MODE, -3.5f) shouldBe null
+    }
+
+    @Test
     fun `usesRealtimeFallback when mode enabled but no server gain`() {
         NormalizationGain.usesRealtimeFallback(AudioNormalizationMode.NIGHT_MODE, null) shouldBe true
         NormalizationGain.usesRealtimeFallback(AudioNormalizationMode.OFF, null) shouldBe false
         NormalizationGain.usesRealtimeFallback(AudioNormalizationMode.TV_MOVIES, -2f) shouldBe false
+    }
+
+    @Test
+    fun `night mode compresses locally even when loudness metadata exists`() {
+        NormalizationGain.usesRealtimeFallback(AudioNormalizationMode.NIGHT_MODE, -3.5f) shouldBe true
+        NormalizationGain.suppressesLocalProcessing(AudioNormalizationMode.NIGHT_MODE, serverNightCompression = false) shouldBe false
+    }
+
+    @Test
+    fun `night mode skips local processing when the server compressed the stream`() {
+        NormalizationGain.usesRealtimeFallback(
+            AudioNormalizationMode.NIGHT_MODE,
+            -3.5f,
+            serverNightCompression = true,
+        ) shouldBe false
+        NormalizationGain.suppressesLocalProcessing(AudioNormalizationMode.NIGHT_MODE, serverNightCompression = true) shouldBe true
+        NormalizationGain.suppressesLocalProcessing(AudioNormalizationMode.TV_MOVIES, serverNightCompression = true) shouldBe false
     }
 
     @Test

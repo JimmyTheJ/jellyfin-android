@@ -306,6 +306,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         audioPipeline.configure(
             mode = appPreferences.audioNormalizationMode,
             serverGainDb = mediaSourceOrNull?.normalizationGainDb,
+            serverNightCompression = mediaSourceOrNull?.serverNightCompression == true,
         )
     }
 

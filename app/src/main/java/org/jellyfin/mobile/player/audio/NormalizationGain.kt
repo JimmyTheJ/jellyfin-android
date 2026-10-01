@@ -15,13 +15,29 @@ object NormalizationGain {
     fun fromItem(item: BaseItemDto?): Float? = item?.normalizationGain
 
     /**
-     * Static server gain to apply, or null when normalization is off or realtime fallback should be used.
+     * Static server gain to apply, or null when normalization is off, night mode is selected,
+     * or realtime fallback should be used.
+     *
+     * Night mode never uses a static offset. A constant gain keeps gunshots as far above dialogue
+     * as they were in the mix.
      */
     fun effectiveGain(mode: String, gainDb: Float?): Float? =
-        if (AudioNormalizationMode.isEnabled(mode)) gainDb else null
+        if (AudioNormalizationMode.isEnabled(mode) && mode != AudioNormalizationMode.NIGHT_MODE) gainDb else null
 
-    fun usesRealtimeFallback(mode: String, gainDb: Float?): Boolean =
-        AudioNormalizationMode.isEnabled(mode) && gainDb == null
+    /**
+     * The server already compressed this stream, so a second local pass would pump dialogue.
+     */
+    fun suppressesLocalProcessing(mode: String, serverNightCompression: Boolean): Boolean =
+        mode == AudioNormalizationMode.NIGHT_MODE && serverNightCompression
+
+    fun usesRealtimeFallback(mode: String, gainDb: Float?, serverNightCompression: Boolean = false): Boolean {
+        if (!AudioNormalizationMode.isEnabled(mode) || suppressesLocalProcessing(mode, serverNightCompression)) {
+            return false
+        }
+        // Night mode compresses on the device whenever the server did not.
+        if (mode == AudioNormalizationMode.NIGHT_MODE) return true
+        return gainDb == null
+    }
 
     fun clampGainDb(gainDb: Float): Float = gainDb.coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
 
