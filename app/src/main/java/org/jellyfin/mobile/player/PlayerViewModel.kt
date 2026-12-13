@@ -167,7 +167,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private val mediaSessionCallback = PlayerMediaSessionCallback(this)
 
     private var displayPreferences = DisplayPreferences()
-    private var autoPlayNextEpisodeEnabled: Boolean = false
+    private val _autoPlayNextEpisodeEnabled = MutableLiveData(false)
+    val autoPlayNextEpisodeEnabled: LiveData<Boolean> get() = _autoPlayNextEpisodeEnabled
 
     init {
         ProcessLifecycleOwner.get().lifecycle.addObserver(lifecycleObserver)
@@ -201,7 +202,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 val userConfig = withContext(Dispatchers.IO) {
                     userApi.getCurrentUser().content.configuration
                 }
-                autoPlayNextEpisodeEnabled = userConfig?.enableNextEpisodeAutoPlay ?: false
+                _autoPlayNextEpisodeEnabled.value = userConfig?.enableNextEpisodeAutoPlay ?: false
             } catch (e: ApiClientException) {
                 Timber.e(e, "Failed to load auto play preference")
             }
@@ -774,7 +775,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 }
                 Player.STATE_ENDED -> {
                     reportPlaybackStop()
-                    if (!autoPlayNextEpisodeEnabled || !queueManager.next()) {
+                    val advanced = queueManager.advanceAfterPlayback(autoPlayNextEpisodeEnabled.value == true)
+                    if (!advanced && playerOrNull === player) {
                         releasePlayer()
                     }
                 }

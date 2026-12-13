@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
+import android.view.MenuItem
 import android.view.OrientationEventListener
 import android.view.View
 import android.view.ViewGroup
@@ -50,6 +51,7 @@ import org.jellyfin.mobile.utils.extensions.getParcelableCompat
 import org.jellyfin.mobile.utils.extensions.isLandscape
 import org.jellyfin.mobile.utils.extensions.keepScreenOn
 import org.jellyfin.mobile.utils.toast
+import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.MediaSegmentDto
 import org.jellyfin.sdk.model.api.MediaStream
 import org.koin.android.ext.android.inject
@@ -71,6 +73,8 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     private val toolbar: Toolbar get() = playerControlsBinding.toolbar
     private val fullscreenSwitcher: ImageButton get() = playerControlsBinding.fullscreenSwitcher
     private var playerMenus: PlayerMenus? = null
+    private var episodeQueueAction: MenuItem? = null
+    private var episodeQueueDialog: EpisodeQueueDialog? = null
 
     private lateinit var playerFullscreenHelper: PlayerFullscreenHelper
     lateinit var playerLockScreenHelper: PlayerLockScreenHelper
@@ -199,6 +203,16 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
 
         // Handle toolbar back button
         toolbar.setNavigationOnClickListener { parentFragmentManager.popBackStack() }
+        episodeQueueAction = toolbar.menu.add(R.string.player_episode_queue).apply {
+            isVisible = false
+            setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            setOnMenuItemClickListener {
+                showEpisodeQueue()
+                true
+            }
+        }
+        viewModel.queueManager.currentMediaSource.observe(viewLifecycleOwner) { updateEpisodeQueue() }
+        viewModel.autoPlayNextEpisodeEnabled.observe(viewLifecycleOwner) { updateEpisodeQueue() }
 
         // Create playback menus
         playerMenus = PlayerMenus(this, playerBinding, playerControlsBinding)
@@ -216,6 +230,44 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         fullscreenSwitcher.setOnClickListener {
             toggleFullscreen()
         }
+    }
+
+    private fun showEpisodeQueue() {
+        suppressControllerAutoHide(true)
+        episodeQueueDialog = EpisodeQueueDialog(
+            context = requireContext(),
+            scope = viewLifecycleOwner.lifecycleScope,
+            queue = viewModel.queueManager,
+            onPresetSelected = { preset ->
+                viewModel.queueManager.episodeSession.remainingEpisodes = preset
+                updateEpisodeQueue()
+            },
+            onDismiss = {
+                episodeQueueDialog = null
+                if (_playerBinding != null) {
+                    suppressControllerAutoHide(false)
+                    onPopupDismissed()
+                }
+            },
+        ).also {
+            it.render(viewModel.autoPlayNextEpisodeEnabled.value == true)
+            it.show()
+        }
+    }
+
+    private fun updateEpisodeQueue() {
+        val queue = viewModel.queueManager
+        val remaining = queue.episodeSession.remainingEpisodes
+        val autoPlayEnabled = viewModel.autoPlayNextEpisodeEnabled.value == true
+        episodeQueueAction?.apply {
+            isVisible = remaining != null || viewModel.mediaSourceOrNull?.item?.type == BaseItemKind.EPISODE
+            title = if (remaining == null) {
+                getString(R.string.player_episode_queue)
+            } else {
+                getString(R.string.player_episode_queue_count, queue.plannedQueue(autoPlayEnabled).size)
+            }
+        }
+        episodeQueueDialog?.render(autoPlayEnabled)
     }
 
     override fun onStart() {
@@ -402,6 +454,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {
         playerView.useController = !isInPictureInPictureMode
         if (isInPictureInPictureMode) {
+            episodeQueueDialog?.dismiss()
             playerMenus?.dismissPlaybackInfo()
             playerLockScreenHelper.hideUnlockButton()
         }
@@ -431,6 +484,8 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         _playerBinding = null
         _playerControlsBinding = null
         playerMenus = null
+        episodeQueueAction = null
+        episodeQueueDialog?.dismiss()
     }
 
     override fun onDestroy() {

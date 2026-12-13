@@ -12,13 +12,6 @@ plugins {
     alias(libs.plugins.android.junit5)
 }
 
-val devBuildRequested = gradle.startParameter.taskNames.any { task ->
-    task.contains("devApk", ignoreCase = true) || task.contains("recordDevBuild", ignoreCase = true)
-}
-if (devBuildRequested) {
-    DevBuildMetadata.ensureVersionFile(project)
-}
-
 detekt {
     buildUponDefaultConfig = true
     ignoreFailures = true
@@ -185,6 +178,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
 
     // Monitoring
+    implementation(libs.slf4j.timber)
     implementation(libs.timber)
 
     // Testing
@@ -223,31 +217,13 @@ tasks {
 
     register("recordDevBuild") {
         group = "jellyfin"
-        description = "Assemble proprietary debug APK and write metadata to ~/.jellyfin-android-dev/"
+        description = "Assemble proprietary debug APK. Packaging advances ~/.local/state/apk-versions/${rootProject.name}/"
         dependsOn("assembleProprietaryDebug")
-        doLast {
-            val versionName = android.defaultConfig.versionName ?: error("versionName missing")
-            val versionCode = android.defaultConfig.versionCode ?: error("versionCode missing")
-            val apkDir = layout.buildDirectory.dir("outputs/apk/proprietary/debug").get().asFile
-            val apkFile = apkDir.listFiles()
-                ?.filter { it.extension == "apk" }
-                ?.maxByOrNull { it.lastModified() }
-                ?: error("No proprietary debug APK found in $apkDir")
-
-            DevBuildMetadata.recordDevBuild(
-                project = project,
-                versionName = versionName,
-                versionCode = versionCode,
-                apkFile = apkFile,
-                variant = "debug",
-                flavor = "proprietary",
-            )
-        }
     }
 
     register("devApk") {
         group = "jellyfin"
-        description = "Build dev APK (proprietary debug) and record version metadata locally"
+        description = "Build proprietary debug APK. Packaging advances the local APK version."
         dependsOn("recordDevBuild")
     }
 
@@ -259,5 +235,33 @@ tasks {
             println("Writing [$versionString] to $path")
             path.writeText("$versionString\n")
         }
+    }
+}
+
+val apkPackageTaskName = Regex("""^package([A-Z][A-Za-z]*?)(Debug|Release)$""")
+
+tasks.configureEach {
+    val match = apkPackageTaskName.matchEntire(name) ?: return@configureEach
+    val flavor = match.groupValues[1].replaceFirstChar { it.lowercase() }
+    val buildType = match.groupValues[2].lowercase()
+    doLast {
+        val versionName = android.defaultConfig.versionName ?: return@doLast
+        val versionCode = android.defaultConfig.versionCode ?: return@doLast
+        val apkDir = layout.buildDirectory.dir("outputs/apk/$flavor/$buildType").get().asFile
+        val apkFile = apkDir.listFiles()
+            ?.filter { it.isFile && it.extension == "apk" }
+            ?.maxByOrNull { it.lastModified() }
+            ?: run {
+                logger.warn("Package task $name produced no APK in $apkDir; local version was not advanced")
+                return@doLast
+            }
+        DevBuildMetadata.recordApkBuild(
+            project = project,
+            versionName = versionName,
+            versionCode = versionCode,
+            apkFile = apkFile,
+            variant = buildType,
+            flavor = flavor,
+        )
     }
 }
