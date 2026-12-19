@@ -1,5 +1,6 @@
 import io.gitlab.arturbosch.detekt.Detekt
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.app)
@@ -40,10 +41,17 @@ android {
     }
 
     signingConfigs {
-        val keystoreFile = getProperty("keystore.file")
-        val keystorePassword = getProperty("keystore.password")
-        val signingKeyAlias = getProperty("signing.key.alias")
-        val signingKeyPassword = getProperty("signing.key.password")
+        val signingKeys = listOf("keystore.file", "keystore.password", "signing.key.alias", "signing.key.password")
+        val explicitSigning = signingKeys.associateWith { getProperty(it) }
+        val localSigning = Properties()
+        if (explicitSigning.values.all { it == null }) {
+            val signingFile = file("${System.getProperty("user.home")}/.android/keystores/jellyfin-android-release.properties")
+            if (signingFile.isFile) signingFile.inputStream().use(localSigning::load)
+        }
+        val keystoreFile = explicitSigning["keystore.file"] ?: localSigning.getProperty("keystore.file")
+        val keystorePassword = explicitSigning["keystore.password"] ?: localSigning.getProperty("keystore.password")
+        val signingKeyAlias = explicitSigning["signing.key.alias"] ?: localSigning.getProperty("signing.key.alias")
+        val signingKeyPassword = explicitSigning["signing.key.password"] ?: localSigning.getProperty("signing.key.password")
 
         if (keystoreFile != null && keystorePassword != null && signingKeyAlias != null && signingKeyPassword != null) {
             create("release") {

@@ -35,10 +35,16 @@ object DevBuildMetadata {
         loadProperties(versionFile(project))?.getProperty("versionName")?.removePrefix("v")
 
     fun ensureVersionFile(project: Project, versionName: String) {
-        if (versionFile(project).isFile) return
+        val storedVersion = loadVersionName(project)
+        val nextVersion = when {
+            storedVersion == null -> versionName
+            storedVersion.matches(Regex("""^0\.0\.0-dev\.\d+$""")) -> versionName
+            storedVersion.matches(Regex("""^\d+\.\d+\.\d+-dev\.\d+$""")) -> storedVersion.substringBefore("-dev.")
+            else -> return
+        }
         projectDir(project).mkdirs()
-        writeVersionName(project, versionName)
-        project.logger.lifecycle("Created ${versionFile(project).absolutePath} with version $versionName")
+        writeVersionName(project, nextVersion)
+        project.logger.lifecycle("Initialized ${versionFile(project).absolutePath} with version $nextVersion")
     }
 
     /**
@@ -91,7 +97,7 @@ object DevBuildMetadata {
             }
             store(lastBuildFile(project), lastBuild, "Last packaged APKs for this version")
 
-            val nextVersion = bumpDevVersion(versionName)
+            val nextVersion = bumpPatchVersion(versionName)
             writeVersionName(project, nextVersion)
             project.logger.lifecycle("Recorded APK ${apkFile.name} as $versionName")
             project.logger.lifecycle("Next APK version: $nextVersion (${versionFile(project).absolutePath})")
@@ -100,12 +106,11 @@ object DevBuildMetadata {
     }
 
     /**
-     * `0.0.0-dev.2` -> `0.0.0-dev.3`; appends `-dev.1` when no dev suffix exists.
+     * Advance only the patch component: `0.1.0` -> `0.1.1` -> `0.1.2`.
      */
-    fun bumpDevVersion(versionName: String): String {
-        val match = Regex("""^(.*-dev\.)(\d+)$""").find(versionName) ?: return "$versionName-dev.1"
-        val (prefix, build) = match.destructured
-        return "$prefix${build.toInt() + 1}"
+    fun bumpPatchVersion(versionName: String): String {
+        val (major, minor, patch) = versionName.substringBefore('-').split('.')
+        return "$major.$minor.${patch.toInt() + 1}"
     }
 
     private fun writeVersionName(project: Project, versionName: String) {

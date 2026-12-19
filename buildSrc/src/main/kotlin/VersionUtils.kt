@@ -4,17 +4,17 @@ import org.gradle.api.Project
  * Version baked into this build.
  *
  * An explicit `jellyfin.version` property or `JELLYFIN_VERSION` environment variable wins,
- * so release builds are not taken from the local counter.
- * Otherwise the next version is read from
+ * and bypasses the local counter.
+ * Otherwise the next patch version is read from
  * `~/.local/state/apk-versions/<project>/version.properties`, which advances after each
  * Gradle invocation that packages an APK.
  * A leading "v" is removed. When no counter exists yet, [fallback] is used and stored.
  *
  * Sample output:
  * v2.0.0 -> 2.0.0
- * null -> 0.0.0-dev.1 (unless different fallback set)
+ * null -> 0.1.0 (unless different fallback set)
  */
-fun Project.getVersionName(fallback: String = "0.0.0-dev.1"): String {
+fun Project.getVersionName(fallback: String = "0.1.0"): String {
     getProperty("jellyfin.version")?.removePrefix("v")?.let { return it }
     DevBuildMetadata.ensureVersionFile(this, fallback)
     return DevBuildMetadata.loadVersionName(this) ?: fallback
