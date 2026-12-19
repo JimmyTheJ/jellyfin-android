@@ -132,6 +132,16 @@ android {
 
 base.archivesName.set("jellyfin-android-v${project.getVersionName()}")
 
+androidComponents {
+    onVariants(selector().withFlavor("variant" to "proprietary")) { variant ->
+        variant.outputs.forEach { output ->
+            output.outputFileName.set(output.versionName.map { version ->
+                "jellyfin-android-v$version-${variant.buildType}.apk"
+            })
+        }
+    }
+}
+
 dependencies {
     val proprietaryImplementation by configurations
 
