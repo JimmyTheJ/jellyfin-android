@@ -197,4 +197,20 @@
     <string name="player_episode_queue_now_playing">Now playing\n%1$s</string>
     <string name="player_episode_queue_loading">Loading episode title…</string>
     <string name="player_episode_queue_unknown">Episode title unavailable</string>
+    <string name="remote_title">Remote</string>
+    <string name="remote_back">Back</string>
+    <string name="remote_choose_device">Choose playback device</string>
+    <string name="remote_connection_error">Unable to communicate with the server. Retrying…</string>
+    <string name="remote_no_devices">No controllable devices are online.</string>
+    <string name="remote_device_unavailable">Selected device is unavailable. Waiting for it to reconnect.</string>
+    <string name="remote_disconnect">Disconnect remote</string>
+    <string name="remote_select_help">Select a device to control its playback.</string>
+    <string name="remote_refresh">Refresh devices</string>
+    <string name="remote_idle">Nothing is playing on this device.</string>
+    <string name="remote_play">Play</string>
+    <string name="remote_pause">Pause</string>
+    <string name="remote_stop">Stop</string>
+    <string name="remote_volume">Volume %1$d%%</string>
+    <string name="remote_mute">Mute</string>
+    <string name="remote_unmute">Unmute</string>
 </resources>

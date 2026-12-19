@@ -40,6 +40,7 @@ import org.jellyfin.mobile.player.mediasegments.MediaSegmentRepository
 import org.jellyfin.mobile.player.qualityoptions.QualityOptionsProvider
 import org.jellyfin.mobile.player.source.MediaSourceResolver
 import org.jellyfin.mobile.player.ui.PlayerFragment
+import org.jellyfin.mobile.remote.RemoteSessionController
 import org.jellyfin.mobile.setup.ConnectionHelper
 import org.jellyfin.mobile.utils.Constants
 import org.jellyfin.mobile.utils.PermissionRequestHelper
@@ -71,6 +72,7 @@ val applicationModule = module {
 
     // Controllers
     single { ApiClientController(get(), get(), get(), get(), get()) }
+    single { RemoteSessionController(get(), get()) }
 
     // Event handlers and channels
     single { ActivityEventHandler(get()) }

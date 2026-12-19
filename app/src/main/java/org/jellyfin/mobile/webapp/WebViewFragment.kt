@@ -32,6 +32,7 @@ import org.jellyfin.mobile.bridge.NativeInterface
 import org.jellyfin.mobile.bridge.NativePlayer
 import org.jellyfin.mobile.data.entity.ServerEntity
 import org.jellyfin.mobile.databinding.FragmentWebviewBinding
+import org.jellyfin.mobile.remote.RemoteActivity
 import org.jellyfin.mobile.setup.ConnectFragment
 import org.jellyfin.mobile.utils.AndroidVersion
 import org.jellyfin.mobile.utils.BackPressInterceptor
@@ -124,7 +125,15 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
         val webView = webViewBinding!!.webView
 
         // Apply window insets
-        webView.applyWindowInsetsAsMargins()
+        webViewBinding!!.webContent.applyWindowInsetsAsMargins()
+        webViewBinding!!.remoteButton.setOnClickListener {
+            startActivity(Intent(requireContext(), RemoteActivity::class.java))
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            mainViewModel.userState.collect { state ->
+                webViewBinding?.remoteButton?.isVisible = state.user?.serverId == server.id && state.user?.accessToken != null
+            }
+        }
 
         // Setup exclusion rects for gestures
         if (AndroidVersion.isAtLeastQ) {
