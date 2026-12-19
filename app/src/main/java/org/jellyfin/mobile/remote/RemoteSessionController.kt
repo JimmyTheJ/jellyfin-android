@@ -42,6 +42,7 @@ class RemoteSessionController(
         val sessions: List<SessionInfoDto> = emptyList(),
         val selectedId: String? = null,
         val audioModes: Map<String, String> = emptyMap(),
+        val needsLogin: Boolean = false,
         val connected: Boolean = false,
         val loading: Boolean = true,
         val error: Boolean = false,
@@ -54,46 +55,77 @@ class RemoteSessionController(
     private val mutex = Mutex()
     private var client: ApiClient? = null
     private var account: Pair<Long, Long>? = null
+    private var generation = 0L
+    var serviceRunning = false
+        internal set
 
-    private suspend fun getClient(): ApiClient {
+    private suspend fun getClient(restoreSelection: Boolean = false): ApiClient {
         val server = preferences.currentServerId ?: error("No server selected")
         val user = preferences.currentUserId ?: error("No user selected")
         val key = server to user
-        if (account != key || client == null) {
+        val currentGeneration = generation
+        val entity = apiClientController.loadSavedUser()?.takeIf { it.id == user && it.serverId == server && it.accessToken != null }
+            ?: error("No signed-in user")
+        if (generation != currentGeneration || preferences.currentServerId != server || preferences.currentUserId != user) error("Account changed")
+        if (account != key || client?.accessToken != entity.accessToken) {
             val newClient = withContext(Dispatchers.IO) { apiClientController.getApiClient(server, user) }
+            if (generation != currentGeneration || preferences.currentServerId != server || preferences.currentUserId != user) error("Account changed")
             client = newClient
             account = key
-            mutableState.value = State()
+            mutableState.value = State(selectedId = if (restoreSelection) preferences.preferredRemoteSession(server, user) else null)
         }
         return requireNotNull(client)
     }
 
-    suspend fun refresh() = mutex.withLock {
+    suspend fun refresh(restoreSelection: Boolean = true) = mutex.withLock {
+        val currentGeneration = generation
+        if (preferences.currentServerId == null || preferences.currentUserId == null) {
+            mutableState.value = State(loading = false, needsLogin = true)
+            return@withLock
+        }
         try {
-            val api = getClient()
-            val user = apiClientController.loadSavedUser() ?: error("No user selected")
-            val response = api.get<List<JsonObject>>(
-                pathTemplate = "/Sessions", queryParameters = mapOf("controllableByUserId" to user.userId),
-            ).content
+            val api = getClient(restoreSelection)
+            val user = apiClientController.loadSavedUser()?.takeIf { it.id == account?.second && it.serverId == account?.first }
+                ?: error("No user selected")
+            val response = withContext(Dispatchers.IO) {
+                api.get<List<JsonObject>>(
+                    pathTemplate = "/Sessions", queryParameters = mapOf("controllableByUserId" to user.userId),
+                ).content
+            }
+            if (generation != currentGeneration || account != (preferences.currentServerId to preferences.currentUserId)) return@withLock
             val sessions = response.map { ApiSerializer.json.decodeFromJsonElement(SessionInfoDto.serializer(), it) }
-                .filter { it.supportsRemoteControl && it.isActive && it.deviceId != api.deviceInfo.id && it.id != null }
+                .filter { it.supportsRemoteControl && it.isActive && !apiClientController.isLocalDevice(it.deviceId, user.userId) && it.id != null }
                 .sortedWith(compareByDescending<SessionInfoDto> { it.nowPlayingItem != null }.thenBy { it.deviceName })
             val modes = response.mapNotNull { session ->
                 val id = session["Id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                 val mode = (session["PlayState"] as? JsonObject)?.get("AudioNormalizationMode")?.jsonPrimitive?.contentOrNull
                 mode?.let { id to it }
             }.toMap()
-            mutableState.value = mutableState.value.copy(sessions = sessions, audioModes = modes, connected = true, loading = false, error = false)
+            mutableState.value = mutableState.value.copy(sessions = sessions, audioModes = modes, connected = true, loading = false, error = false, needsLogin = false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Timber.w(e, "Unable to refresh remote sessions")
-            mutableState.value = mutableState.value.copy(connected = false, loading = false, error = true)
+            if (generation != currentGeneration) return@withLock
+            val accountChanged = account != (preferences.currentServerId to preferences.currentUserId)
+            mutableState.value = if (accountChanged) State(loading = false, error = true)
+                else mutableState.value.copy(connected = false, loading = false, error = true)
         }
     }
 
     fun select(sessionId: String?) {
+        val key = account ?: return
+        if (key != (preferences.currentServerId to preferences.currentUserId)) return
+        if (sessionId != null && (!state.value.connected || state.value.sessions.none { it.id == sessionId })) return
+        preferences.setPreferredRemoteSession(key.first, key.second, sessionId)
         mutableState.value = mutableState.value.copy(selectedId = sessionId)
+    }
+
+    fun deactivate() {
+        generation++
+        mutableState.value = State()
+        account = null
+        client = null
     }
 
     suspend fun playback(command: PlaystateCommand, ticks: Long? = null) = send { api, id ->
@@ -117,29 +149,40 @@ class RemoteSessionController(
 
     suspend fun queueItems(ids: List<UUID>): List<BaseItemDto> {
         val api = client ?: return emptyList()
-        val byId = ids.distinct().chunked(100).flatMap { api.itemsApi.getItems(ids = it).content.items }.associateBy { it.id }
+        val byId = withContext(Dispatchers.IO) {
+            ids.distinct().chunked(100).flatMap { api.itemsApi.getItems(ids = it).content.items }.associateBy { it.id }
+        }
         return ids.mapNotNull(byId::get)
     }
 
     suspend fun browse(parent: UUID?, search: String, offset: Int): List<BaseItemDto> {
         val api = client ?: return emptyList()
-        if (parent == null && search.isBlank()) return if (offset == 0) api.userViewsApi.getUserViews().content.items else emptyList()
-        return api.itemsApi.getItems(
-            parentId = parent.takeIf { search.isBlank() }, searchTerm = search.takeIf { it.isNotBlank() },
-            recursive = search.isNotBlank(),
-            includeItemTypes = if (search.isNotBlank()) listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.EPISODE, BaseItemKind.AUDIO, BaseItemKind.MUSIC_ALBUM) else null,
-            sortBy = listOf(ItemSortBy.SORT_NAME), sortOrder = listOf(SortOrder.ASCENDING),
-            startIndex = offset, limit = 50,
-        ).content.items
+        return withContext(Dispatchers.IO) {
+            if (parent == null && search.isBlank()) return@withContext if (offset == 0) api.userViewsApi.getUserViews().content.items else emptyList()
+            api.itemsApi.getItems(
+                parentId = parent.takeIf { search.isBlank() },
+                searchTerm = search.takeIf { it.isNotBlank() },
+                recursive = search.isNotBlank(),
+                includeItemTypes = if (search.isNotBlank()) listOf(
+                    BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.EPISODE,
+                    BaseItemKind.AUDIO, BaseItemKind.MUSIC_ALBUM,
+                ) else null,
+                sortBy = listOf(ItemSortBy.SORT_NAME),
+                sortOrder = listOf(SortOrder.ASCENDING),
+                startIndex = offset,
+                limit = 50,
+            ).content.items
+        }
     }
 
     private suspend fun send(action: suspend (ApiClient, String) -> Unit) {
         val requested = state.value.target?.id ?: return
+        val currentGeneration = generation
         mutex.withLock {
             try {
                 val api = getClient()
-                if (!state.value.connected || state.value.target?.id != requested) return@withLock
-                action(api, requested)
+                if (generation != currentGeneration || !state.value.connected || state.value.target?.id != requested) return@withLock
+                withContext(Dispatchers.IO) { action(api, requested) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

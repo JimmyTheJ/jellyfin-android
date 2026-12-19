@@ -96,6 +96,9 @@ class ApiClientController(
         )
     }
 
+    fun isLocalDevice(deviceId: String?, userId: UUID): Boolean =
+        deviceId == baseDeviceInfo.id || deviceId == baseDeviceInfo.id + userId
+
     fun getApiClient(server: Long, user: Long): ApiClient {
         val serverUser = userDao.getServerUser(server, user) ?: error("Invalid server user combination (server=$server, user=$user)")
 

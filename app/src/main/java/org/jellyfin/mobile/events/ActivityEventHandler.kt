@@ -22,6 +22,7 @@ import org.jellyfin.mobile.utils.Constants
 import org.jellyfin.mobile.utils.extensions.addFragment
 import org.jellyfin.mobile.utils.requestDownload
 import org.jellyfin.mobile.webapp.WebappFunctionChannel
+import org.jellyfin.mobile.webapp.WebViewFragment
 import timber.log.Timber
 
 class ActivityEventHandler(
@@ -46,6 +47,7 @@ class ActivityEventHandler(
     private fun MainActivity.handleEvent(event: ActivityEvent) {
         when (event) {
             is ActivityEvent.ChangeFullscreen -> {
+                supportFragmentManager.fragments.filterIsInstance<WebViewFragment>().forEach { it.setFullscreen(event.isFullscreen) }
                 val fullscreenHelper = PlayerFullscreenHelper(window)
                 if (event.isFullscreen) {
                     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE

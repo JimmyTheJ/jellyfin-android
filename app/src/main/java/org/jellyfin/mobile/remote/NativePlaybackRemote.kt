@@ -1,6 +1,8 @@
 package org.jellyfin.mobile.remote
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
@@ -25,15 +27,17 @@ class NativePlaybackRemote(private val api: ApiClient, private val http: OkHttpC
     suspend fun listen(onMessage: suspend (JsonObject) -> Unit) {
         while (true) {
             try {
-                api.sessionApi.postCapabilities(
-                    playableMediaTypes = listOf(MediaType.VIDEO),
-                    supportedCommands = listOf(
-                        GeneralCommandType.SET_VOLUME, GeneralCommandType.MUTE, GeneralCommandType.UNMUTE,
-                        GeneralCommandType.TOGGLE_MUTE, GeneralCommandType.VOLUME_UP, GeneralCommandType.VOLUME_DOWN,
-                        GeneralCommandType.SET_AUDIO_STREAM_INDEX, GeneralCommandType.SET_SUBTITLE_STREAM_INDEX,
-                    ),
-                    supportsMediaControl = true,
-                )
+                withContext(Dispatchers.IO) {
+                    api.sessionApi.postCapabilities(
+                        playableMediaTypes = listOf(MediaType.VIDEO),
+                        supportedCommands = listOf(
+                            GeneralCommandType.SET_VOLUME, GeneralCommandType.MUTE, GeneralCommandType.UNMUTE,
+                            GeneralCommandType.TOGGLE_MUTE, GeneralCommandType.VOLUME_UP, GeneralCommandType.VOLUME_DOWN,
+                            GeneralCommandType.SET_AUDIO_STREAM_INDEX, GeneralCommandType.SET_SUBTITLE_STREAM_INDEX,
+                        ),
+                        supportsMediaControl = true,
+                    )
+                }
                 messages().collect { message ->
                     try {
                         onMessage(message)

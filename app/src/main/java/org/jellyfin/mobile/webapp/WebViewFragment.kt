@@ -63,6 +63,7 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
     lateinit var server: ServerEntity
         private set
     private var connected = false
+    private var fullscreen = false
     private val timeoutRunnable = Runnable {
         handleError()
     }
@@ -130,9 +131,7 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
             startActivity(Intent(requireContext(), RemoteActivity::class.java))
         }
         viewLifecycleOwner.lifecycleScope.launch {
-            mainViewModel.userState.collect { state ->
-                webViewBinding?.remoteButton?.isVisible = state.user?.serverId == server.id && state.user?.accessToken != null
-            }
+            mainViewModel.userState.collect { updateRemoteButton() }
         }
 
         // Setup exclusion rects for gestures
@@ -175,6 +174,16 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
                 webView.evaluateJavascript(function, null)
             }
         }
+    }
+
+    fun setFullscreen(fullscreen: Boolean) {
+        this.fullscreen = fullscreen
+        updateRemoteButton()
+    }
+
+    private fun updateRemoteButton() {
+        val user = mainViewModel.userState.value.user
+        webViewBinding?.remoteButton?.isVisible = !fullscreen && user?.serverId == server.id && user.accessToken != null
     }
 
     override fun onInterceptBackPressed(): Boolean {

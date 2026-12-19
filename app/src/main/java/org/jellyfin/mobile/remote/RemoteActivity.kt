@@ -1,6 +1,10 @@
 package org.jellyfin.mobile.remote
 
 import android.os.Bundle
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
@@ -22,8 +26,17 @@ class RemoteActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
-                    controller.refresh()
+                    if (!controller.serviceRunning) controller.refresh()
                     delay(2_000)
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                controller.state.map { it.selectedId }.distinctUntilChanged().collect { selected ->
+                    val service = Intent(this@RemoteActivity, RemoteControlService::class.java)
+                    if (selected != null) ContextCompat.startForegroundService(this@RemoteActivity, service)
+                    else stopService(service)
                 }
             }
         }

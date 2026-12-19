@@ -17,6 +17,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import org.jellyfin.mobile.remote.RemoteActivity
+import org.jellyfin.mobile.remote.RemoteControlService
+import org.jellyfin.mobile.remote.RemoteSessionController
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withStarted
@@ -144,6 +150,28 @@ class MainActivity : AppCompatActivity() {
 
         // Setup Chromecast
         chromecast.initializePlugin(this)
+        registerRemoteShortcut()
+        if (savedInstanceState == null && intent.action == ACTION_OPEN_REMOTE) openRemote()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ACTION_OPEN_REMOTE) openRemote()
+    }
+
+    private fun openRemote() = startActivity(Intent(this, RemoteActivity::class.java))
+
+    private fun registerRemoteShortcut() {
+        val shortcut = ShortcutInfoCompat.Builder(this, "remote")
+            .setShortLabel(getString(R.string.remote_title))
+            .setIcon(IconCompat.createWithResource(this, R.drawable.ic_notification))
+            .setIntent(Intent(this, MainActivity::class.java).setAction(ACTION_OPEN_REMOTE))
+            .build()
+        ShortcutManagerCompat.addDynamicShortcuts(this, listOf(shortcut))
+    }
+
+    companion object {
+        private const val ACTION_OPEN_REMOTE = "org.jellyfin.mobile.OPEN_REMOTE"
     }
 
     override fun onStart() {
@@ -159,6 +187,8 @@ class MainActivity : AppCompatActivity() {
                     // TODO add loading indicator
                 }
                 is ServerState.Unset -> {
+                    get<RemoteSessionController>().deactivate()
+                    stopService(Intent(this@MainActivity, RemoteControlService::class.java))
                     if (currentFragment !is ConnectFragment) {
                         replaceFragment<ConnectFragment>()
                     }

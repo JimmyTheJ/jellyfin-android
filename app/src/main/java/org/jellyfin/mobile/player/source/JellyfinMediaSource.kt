@@ -119,7 +119,7 @@ sealed class JellyfinMediaSource(
      */
     fun selectAudioStream(stream: MediaStream): Boolean {
         require(stream.type == MediaStreamType.AUDIO)
-        if (mediaStreams[stream.index] !== stream) {
+        if (mediaStreams.none { it === stream }) {
             return false
         }
 
@@ -140,7 +140,7 @@ sealed class JellyfinMediaSource(
         }
 
         require(stream.type == MediaStreamType.SUBTITLE)
-        if (mediaStreams[stream.index] !== stream) {
+        if (mediaStreams.none { it === stream }) {
             return false
         }
 

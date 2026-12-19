@@ -33,6 +33,13 @@ class AppPreferences(context: Context) {
             }
         }
 
+    fun preferredRemoteSession(serverId: Long, userId: Long): String? =
+        sharedPreferences.getString("remote_session_${serverId}_$userId", null)
+
+    fun setPreferredRemoteSession(serverId: Long, userId: Long, sessionId: String?) {
+        sharedPreferences.edit { putString("remote_session_${serverId}_$userId", sessionId) }
+    }
+
     var ignoreBatteryOptimizations: Boolean
         get() = sharedPreferences.getBoolean(Constants.PREF_IGNORE_BATTERY_OPTIMIZATIONS, false)
         set(value) {

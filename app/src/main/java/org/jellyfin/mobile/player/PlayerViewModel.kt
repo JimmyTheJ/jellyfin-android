@@ -33,6 +33,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -72,7 +74,6 @@ import org.jellyfin.mobile.utils.applyDefaultLocalAudioAttributes
 import org.jellyfin.mobile.utils.extensions.end
 import org.jellyfin.mobile.utils.extensions.scaleInRange
 import org.jellyfin.mobile.utils.extensions.start
-import org.jellyfin.mobile.utils.extensions.width
 import org.jellyfin.mobile.utils.getVolumeLevelPercent
 import org.jellyfin.mobile.utils.getVolumeRange
 import org.jellyfin.mobile.utils.logTracks
@@ -121,6 +122,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
     private val playStateApi: PlayStateApi get() = playbackApiClient.playStateApi
     private var remoteReceiverJob: Job? = null
+    private val playbackReportMutex = Mutex()
     private val hlsSegmentApi: HlsSegmentApi = apiClient.hlsSegmentApi
     private val userApi: UserApi = apiClient.userApi
 
@@ -448,7 +450,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                     PlaystateCommand.PAUSE -> pause()
                     PlaystateCommand.UNPAUSE -> play()
                     PlaystateCommand.PLAY_PAUSE -> if (player.playWhenReady) pause() else play()
-                    PlaystateCommand.STOP -> { stop(); return }
+                    PlaystateCommand.STOP -> {
+                        stop()
+                        return
+                    }
                     PlaystateCommand.SEEK -> request.seekPositionTicks?.let { player.seekTo(it.ticks.inWholeMilliseconds.coerceAtLeast(0)) }
                     PlaystateCommand.REWIND -> rewind()
                     PlaystateCommand.FAST_FORWARD -> fastForward()
@@ -498,31 +503,31 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     private suspend fun Player.reportPlaybackStart(mediaSource: RemoteJellyfinMediaSource) {
+        val info = PlaybackStartInfo(
+            itemId = mediaSource.itemId,
+            mediaSourceId = mediaSource.id,
+            nowPlayingQueue = queueManager.reportedQueue(),
+            playlistItemId = queueManager.reportedPlaylistItemId(),
+            playMethod = mediaSource.playMethod,
+            playSessionId = mediaSource.playSessionId,
+            liveStreamId = mediaSource.liveStreamId,
+            audioStreamIndex = mediaSource.selectedAudioStreamIndex,
+            subtitleStreamIndex = mediaSource.selectedSubtitleStreamIndex,
+            isPaused = !isPlaying,
+            isMuted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC),
+            canSeek = isCurrentMediaItemSeekable,
+            positionTicks = mediaSource.startTime.inWholeTicks,
+            volumeLevel = audioManager.getVolumeLevelPercent(),
+            repeatMode = RepeatMode.REPEAT_NONE,
+            playbackOrder = PlaybackOrder.DEFAULT,
+        )
+        val body = withAudioMode(ApiSerializer.json.encodeToJsonElement(PlaybackStartInfo.serializer(), info).jsonObject)
         try {
-            val isPaused = !isPlaying
-            withContext(Dispatchers.IO) {
-                val startInfo = PlaybackStartInfo(
-                    itemId = mediaSource.itemId,
-                    mediaSourceId = mediaSource.id,
-                    nowPlayingQueue = queueManager.reportedQueue(),
-                    playlistItemId = queueManager.reportedPlaylistItemId(),
-                    playMethod = mediaSource.playMethod,
-                    playSessionId = mediaSource.playSessionId,
-                    liveStreamId = mediaSource.liveStreamId,
-                    audioStreamIndex = mediaSource.selectedAudioStream?.index,
-                    subtitleStreamIndex = mediaSource.selectedSubtitleStreamIndex,
-                    isPaused = isPaused,
-                    isMuted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC),
-                    canSeek = isCurrentMediaItemSeekable,
-                    positionTicks = mediaSource.startTime.inWholeTicks,
-                    volumeLevel = audioManager.getVolumeLevelPercent(),
-                    repeatMode = RepeatMode.REPEAT_NONE,
-                    playbackOrder = PlaybackOrder.DEFAULT,
-                )
-                playbackApiClient.post<Unit>(
-                    pathTemplate = "/Sessions/Playing",
-                    requestBody = withAudioMode(ApiSerializer.json.encodeToJsonElement(PlaybackStartInfo.serializer(), startInfo).jsonObject),
-                )
+            playbackReportMutex.withLock {
+                if (mediaSourceOrNull?.playSessionId != mediaSource.playSessionId) return
+                withContext(Dispatchers.IO) {
+                    playbackApiClient.post<Unit>(pathTemplate = "/Sessions/Playing", requestBody = body)
+                }
             }
         } catch (e: ApiClientException) {
             Timber.e(e, "Failed to report playback start")
@@ -556,40 +561,35 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     private suspend fun Player.reportPlaybackState() {
         val mediaSource = mediaSourceOrNull as? RemoteJellyfinMediaSource ?: return
-        val playbackPosition = currentPosition.milliseconds
-        if (playbackState != Player.STATE_ENDED) {
-            val stream = AudioManager.STREAM_MUSIC
-            val volumeRange = audioManager.getVolumeRange(stream)
-            val currentVolume = audioManager.getStreamVolume(stream)
-            val isPaused = !isPlaying
-            try {
+        if (playbackState == Player.STATE_ENDED) return
+        val info = PlaybackProgressInfo(
+            itemId = mediaSource.itemId,
+            mediaSourceId = mediaSource.id,
+            nowPlayingQueue = queueManager.reportedQueue(),
+            playlistItemId = queueManager.reportedPlaylistItemId(),
+            playMethod = mediaSource.playMethod,
+            playSessionId = mediaSource.playSessionId,
+            liveStreamId = mediaSource.liveStreamId,
+            audioStreamIndex = mediaSource.selectedAudioStreamIndex,
+            subtitleStreamIndex = mediaSource.selectedSubtitleStreamIndex,
+            isPaused = !isPlaying,
+            isMuted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC),
+            canSeek = isCurrentMediaItemSeekable,
+            positionTicks = currentPosition.milliseconds.inWholeTicks,
+            volumeLevel = audioManager.getVolumeLevelPercent(),
+            repeatMode = RepeatMode.REPEAT_NONE,
+            playbackOrder = PlaybackOrder.DEFAULT,
+        )
+        val body = withAudioMode(ApiSerializer.json.encodeToJsonElement(PlaybackProgressInfo.serializer(), info).jsonObject)
+        try {
+            playbackReportMutex.withLock {
+                if (mediaSourceOrNull?.playSessionId != mediaSource.playSessionId || playerOrNull == null) return
                 withContext(Dispatchers.IO) {
-                    val progressInfo = PlaybackProgressInfo(
-                        itemId = mediaSource.itemId,
-                        mediaSourceId = mediaSource.id,
-                        nowPlayingQueue = queueManager.reportedQueue(),
-                        playlistItemId = queueManager.reportedPlaylistItemId(),
-                        playMethod = mediaSource.playMethod,
-                        playSessionId = mediaSource.playSessionId,
-                        liveStreamId = mediaSource.liveStreamId,
-                        audioStreamIndex = mediaSource.selectedAudioStream?.index,
-                        subtitleStreamIndex = mediaSource.selectedSubtitleStreamIndex,
-                        isPaused = isPaused,
-                        isMuted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC),
-                        canSeek = isCurrentMediaItemSeekable,
-                        positionTicks = playbackPosition.inWholeTicks,
-                        volumeLevel = (currentVolume - volumeRange.first) * Constants.PERCENT_MAX / volumeRange.width.coerceAtLeast(1),
-                        repeatMode = RepeatMode.REPEAT_NONE,
-                        playbackOrder = PlaybackOrder.DEFAULT,
-                    )
-                    playbackApiClient.post<Unit>(
-                        pathTemplate = "/Sessions/Playing/Progress",
-                        requestBody = withAudioMode(ApiSerializer.json.encodeToJsonElement(PlaybackProgressInfo.serializer(), progressInfo).jsonObject),
-                    )
+                    playbackApiClient.post<Unit>(pathTemplate = "/Sessions/Playing/Progress", requestBody = body)
                 }
-            } catch (e: ApiClientException) {
-                Timber.e(e, "Failed to report playback progress")
             }
+        } catch (e: ApiClientException) {
+            Timber.e(e, "Failed to report playback progress")
         }
     }
 
@@ -603,19 +603,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
 
         // viewModelScope may already be cancelled at this point, so we need to fallback
-        CoroutineScope(Dispatchers.Main).launch {
+        CoroutineScope(Dispatchers.Main.immediate).launch {
             try {
-                // Report stopped playback
-                withContext(Dispatchers.IO) {
-                    playStateApi.reportPlaybackStopped(
-                        PlaybackStopInfo(
-                            itemId = mediaSource.itemId,
-                            positionTicks = lastPositionTicks,
-                            playSessionId = mediaSource.playSessionId,
-                            liveStreamId = mediaSource.liveStreamId,
-                            failed = false,
-                        ),
-                    )
+                // Keep stop reports ordered with playback activity for this session.
+                playbackReportMutex.withLock {
+                    withContext(Dispatchers.IO) {
+                        playStateApi.reportPlaybackStopped(
+                            PlaybackStopInfo(
+                                itemId = mediaSource.itemId,
+                                mediaSourceId = mediaSource.id,
+                                positionTicks = lastPositionTicks,
+                                playSessionId = mediaSource.playSessionId,
+                                liveStreamId = mediaSource.liveStreamId,
+                                failed = false,
+                            ),
+                        )
+                    }
                 }
 
                 // Mark video as watched if playback finished

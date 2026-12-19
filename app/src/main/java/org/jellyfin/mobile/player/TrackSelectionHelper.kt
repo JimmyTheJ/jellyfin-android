@@ -8,7 +8,6 @@ import org.jellyfin.mobile.player.source.LocalJellyfinMediaSource
 import org.jellyfin.mobile.utils.clearSelectionAndDisableRendererByType
 import org.jellyfin.mobile.utils.selectTrackByTypeAndGroup
 import org.jellyfin.sdk.model.api.MediaStream
-import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PlayMethod
 import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 
@@ -36,8 +35,7 @@ class TrackSelectionHelper(
      */
     suspend fun selectAudioTrack(mediaStreamIndex: Int): Boolean {
         val mediaSource = mediaSourceOrNull ?: return false
-        val selectedMediaStream = mediaSource.mediaStreams[mediaStreamIndex]
-        require(selectedMediaStream.type == MediaStreamType.AUDIO)
+        val selectedMediaStream = mediaSource.audioStreams.find { it.index == mediaStreamIndex } ?: return false
 
         // For transcoding and external streams, we need to restart playback
         if (mediaSource.playMethod == PlayMethod.TRANSCODE || selectedMediaStream.isExternal) {
@@ -94,8 +92,8 @@ class TrackSelectionHelper(
      */
     suspend fun selectSubtitleTrack(mediaStreamIndex: Int): Boolean {
         val mediaSource = viewModel.mediaSourceOrNull ?: return false
-        val selectedMediaStream = mediaSource.mediaStreams.getOrNull(mediaStreamIndex)
-        require(selectedMediaStream == null || selectedMediaStream.type == MediaStreamType.SUBTITLE)
+        val selectedMediaStream = if (mediaStreamIndex == -1) null
+        else mediaSource.subtitleStreams.find { it.index == mediaStreamIndex } ?: return false
 
         // If the selected subtitle stream requires encoding or the current subtitle is baked into the stream,
         // we need to restart playback

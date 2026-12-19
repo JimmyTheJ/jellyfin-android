@@ -15,8 +15,6 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import org.jellyfin.mobile.R
 import org.jellyfin.sdk.model.api.GeneralCommandType
-import org.jellyfin.sdk.model.api.MediaStreamType
-import org.jellyfin.sdk.model.api.PlayCommand
 import org.jellyfin.sdk.model.api.PlaystateCommand
 import org.jellyfin.sdk.model.api.SessionInfoDto
 import java.util.Locale
@@ -27,15 +25,15 @@ fun RemoteScreen(controller: RemoteSessionController, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     val target = state.target
-    Scaffold(topBar = {
+    Scaffold(modifier = Modifier.systemBarsPadding(), topBar = {
         TopAppBar(title = { Text(stringResource(R.string.remote_title)) }, navigationIcon = {
             TextButton(onClick = close) { Text(stringResource(R.string.remote_back)) }
         })
     }) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box {
                 OutlinedButton(onClick = { expanded = true }, enabled = state.connected) {
@@ -43,11 +41,14 @@ fun RemoteScreen(controller: RemoteSessionController, close: () -> Unit) {
                 }
                 DropdownMenu(expanded, { expanded = false }) {
                     state.sessions.forEach { session ->
-                        DropdownMenuItem(onClick = { controller.select(session.id)
-                            expanded = false }) {
+                        DropdownMenuItem(onClick = {
+                            controller.select(session.id)
+                            expanded = false
+                        }) {
                             Column {
                                 Text(session.deviceName.orEmpty())
-                                Text(session.nowPlayingItem?.name ?: session.client.orEmpty(), style = MaterialTheme.typography.caption)
+                                Text(session.client.orEmpty(), style = MaterialTheme.typography.caption)
+                                session.nowPlayingItem?.name?.let { Text(it, style = MaterialTheme.typography.caption) }
                             }
                         }
                     }
@@ -55,15 +56,16 @@ fun RemoteScreen(controller: RemoteSessionController, close: () -> Unit) {
             }
             if (state.loading) CircularProgressIndicator()
             if (state.error) Text(stringResource(R.string.remote_connection_error), color = MaterialTheme.colors.error)
-            if (!state.loading && state.sessions.isEmpty()) Text(stringResource(R.string.remote_no_devices))
+            if (state.needsLogin) Text(stringResource(R.string.remote_login_required))
+            else if (!state.loading && state.sessions.isEmpty()) Text(stringResource(R.string.remote_no_devices))
             if (state.selectedId != null && target == null) Text(stringResource(R.string.remote_device_unavailable))
             if (target != null) {
                 RemotePlayback(target, state.connected, controller)
                 RemoteExtendedControls(target, state.connected, state.audioModes[target.id], controller)
-                OutlinedButton(onClick = { controller.select(null) }) { Text(stringResource(R.string.remote_disconnect)) }
             } else if (!state.loading && state.sessions.isNotEmpty()) {
                 Text(stringResource(R.string.remote_select_help), textAlign = TextAlign.Center)
             }
+            if (state.selectedId != null) OutlinedButton(onClick = { controller.select(null) }) { Text(stringResource(R.string.remote_disconnect)) }
             TextButton(onClick = { scope.launch { controller.refresh() } }) { Text(stringResource(R.string.remote_refresh)) }
         }
     }
@@ -78,10 +80,12 @@ private fun RemotePlayback(target: SessionInfoDto, connected: Boolean, controlle
         Text(stringResource(R.string.remote_idle))
         return
     }
-    AsyncImage(
-        model = controller.imageUrl(item), contentDescription = null,
-        modifier = Modifier.fillMaxWidth().height(220.dp), contentScale = ContentScale.Fit,
-    )
+    controller.imageUrl(item)?.let { image ->
+        AsyncImage(
+            model = image, contentDescription = null,
+            modifier = Modifier.fillMaxWidth().height(144.dp), contentScale = ContentScale.Fit,
+        )
+    }
     Text(item.seriesName ?: item.name.orEmpty(), style = MaterialTheme.typography.h5, textAlign = TextAlign.Center)
     if (item.seriesName != null) Text(item.name.orEmpty(), textAlign = TextAlign.Center)
     val total = item.runTimeTicks ?: 0L

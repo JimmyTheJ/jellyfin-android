@@ -62,7 +62,10 @@ fun RemoteExtendedControls(target: SessionInfoDto, connected: Boolean, audioMode
         "normalization" -> RemoteChoices(
             stringResource(R.string.remote_audio), listOf("Off", "Light", "TvMovies", "Night").map { it to audioModeLabel(it) },
             audioMode, { dialog = null },
-        ) { mode -> dialog = null; scope.launch { controller.audioNormalization(mode) } }
+        ) { mode ->
+            dialog = null
+            scope.launch { controller.audioNormalization(mode) }
+        }
         "queue" -> RemoteQueueDialog(target, controller, { dialog = null })
         "library" -> RemoteLibraryDialog(controller, target, { dialog = null })
     }
@@ -111,7 +114,10 @@ private fun RemoteQueueDialog(target: SessionInfoDto, controller: RemoteSessionC
                 itemsIndexed(queue) { index, item ->
                     val current = item.playlistItemId == target.playlistItemId || (target.playlistItemId == null && item.id == target.nowPlayingItem?.id)
                     TextButton(onClick = {
-                        scope.launch { controller.play(queue.map { it.id }, startIndex = index); dismiss() }
+                        scope.launch {
+                            controller.play(queue.map { it.id }, startIndex = index)
+                            dismiss()
+                        }
                     }) { Text((if (current) "▶  " else "${index + 1}.  ") + (titles[item.id] ?: item.id.toString())) }
                 }
             }
@@ -129,7 +135,9 @@ private fun RemoteLibraryDialog(controller: RemoteSessionController, target: Ses
     var more by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(search, parents) {
-        results = emptyList(); loading = true; error = false
+        results = emptyList()
+        loading = true
+        error = false
         if (search.isNotBlank()) delay(300)
         try {
             results = controller.browse(parents.lastOrNull()?.id, search, 0)
@@ -149,13 +157,31 @@ private fun RemoteLibraryDialog(controller: RemoteSessionController, target: Ses
                     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         Text(item.name.orEmpty(), style = MaterialTheme.typography.subtitle1)
                         val folder = item.isFolder == true
-                        if (folder) TextButton(onClick = { parents = parents + item; search = "" }) { Text(stringResource(R.string.remote_open)) }
+                        if (folder) TextButton(onClick = {
+                            parents = parents + item
+                            search = ""
+                        }) { Text(stringResource(R.string.remote_open)) }
                         else {
                             Row {
-                                TextButton(onClick = { scope.launch { controller.play(listOf(item.id)); dismiss() } }) { Text(stringResource(R.string.remote_play)) }
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        controller.play(listOf(item.id))
+                                        dismiss()
+                                    }
+                                }) { Text(stringResource(R.string.remote_play)) }
                                 if (target.nowPlayingItem != null) {
-                                    TextButton(onClick = { scope.launch { controller.play(listOf(item.id), PlayCommand.PLAY_NEXT); dismiss() } }) { Text(stringResource(R.string.remote_play_next)) }
-                                    TextButton(onClick = { scope.launch { controller.play(listOf(item.id), PlayCommand.PLAY_LAST); dismiss() } }) { Text(stringResource(R.string.remote_add_to_queue)) }
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            controller.play(listOf(item.id), PlayCommand.PLAY_NEXT)
+                                            dismiss()
+                                        }
+                                    }) { Text(stringResource(R.string.remote_play_next)) }
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            controller.play(listOf(item.id), PlayCommand.PLAY_LAST)
+                                            dismiss()
+                                        }
+                                    }) { Text(stringResource(R.string.remote_add_to_queue)) }
                                 }
                             }
                         }
@@ -169,7 +195,10 @@ private fun RemoteLibraryDialog(controller: RemoteSessionController, target: Ses
                             loading = true
                             try {
                                 val next = controller.browse(requestedParents.lastOrNull()?.id, requestedSearch, results.size)
-                                if (search == requestedSearch && parents == requestedParents) { results = results + next; more = next.size == 50 }
+                                if (search == requestedSearch && parents == requestedParents) {
+                                    results = results + next
+                                    more = next.size == 50
+                                }
                             } catch (e: CancellationException) { throw e }
                             catch (_: Exception) { error = true }
                             finally { loading = false }
