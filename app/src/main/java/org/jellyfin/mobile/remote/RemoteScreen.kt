@@ -15,6 +15,8 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import org.jellyfin.mobile.R
 import org.jellyfin.sdk.model.api.GeneralCommandType
+import org.jellyfin.sdk.model.api.MediaStreamType
+import org.jellyfin.sdk.model.api.PlayCommand
 import org.jellyfin.sdk.model.api.PlaystateCommand
 import org.jellyfin.sdk.model.api.SessionInfoDto
 import java.util.Locale
@@ -57,6 +59,7 @@ fun RemoteScreen(controller: RemoteSessionController, close: () -> Unit) {
             if (state.selectedId != null && target == null) Text(stringResource(R.string.remote_device_unavailable))
             if (target != null) {
                 RemotePlayback(target, state.connected, controller)
+                RemoteExtendedControls(target, state.connected, state.audioModes[target.id], controller)
                 OutlinedButton(onClick = { controller.select(null) }) { Text(stringResource(R.string.remote_disconnect)) }
             } else if (!state.loading && state.sessions.isNotEmpty()) {
                 Text(stringResource(R.string.remote_select_help), textAlign = TextAlign.Center)
@@ -111,8 +114,16 @@ private fun RemotePlayback(target: SessionInfoDto, connected: Boolean, controlle
             scope.launch { controller.playback(PlaystateCommand.SEEK, (position + 300_000_000L).coerceAtMost(total)) }
         }) { Text("+30s") }
     }
-    OutlinedButton(enabled = connected, onClick = { scope.launch { controller.playback(PlaystateCommand.STOP) } }) {
-        Text(stringResource(R.string.remote_stop))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(enabled = connected, onClick = { scope.launch { controller.playback(PlaystateCommand.PREVIOUS_TRACK) } }) {
+            Text(stringResource(R.string.remote_previous))
+        }
+        OutlinedButton(enabled = connected, onClick = { scope.launch { controller.playback(PlaystateCommand.STOP) } }) {
+            Text(stringResource(R.string.remote_stop))
+        }
+        OutlinedButton(enabled = connected, onClick = { scope.launch { controller.playback(PlaystateCommand.NEXT_TRACK) } }) {
+            Text(stringResource(R.string.remote_next))
+        }
     }
     val volume = play.volumeLevel
     val commands = target.supportedCommands.orEmpty()

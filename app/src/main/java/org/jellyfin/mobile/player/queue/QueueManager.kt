@@ -33,12 +33,16 @@ import org.jellyfin.sdk.api.client.exception.ApiClientException
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.api.client.extensions.videosApi
 import org.jellyfin.sdk.api.operations.VideosApi
+import org.jellyfin.sdk.model.api.PlayCommand
+import org.jellyfin.sdk.model.api.PlayRequest
+import org.jellyfin.sdk.model.api.QueueItem
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.MediaProtocol
 import org.jellyfin.sdk.model.api.MediaStream
 import org.jellyfin.sdk.model.api.MediaStreamProtocol
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PlayMethod
+import org.jellyfin.sdk.model.extensions.ticks
 import org.jellyfin.sdk.model.serializer.toUUIDOrNull
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
@@ -87,23 +91,19 @@ class QueueManager(
         if (playOptions.ids.isNotEmpty() && playOptions.startIndex !in playOptions.ids.indices) {
             return PlayerException.InvalidPlayOptions()
         }
-        currentQueue = playOptions.ids
-        currentQueueIndex = if (currentQueue.isEmpty()) 0 else playOptions.startIndex
-        episodeSession.remainingEpisodes = null
-        resetPlaybackFallback()
-
-        val itemId = when {
-            currentQueue.isNotEmpty() -> currentQueue[currentQueueIndex]
-            else -> playOptions.mediaSourceId?.toUUIDOrNull()
-        } ?: return PlayerException.InvalidPlayOptions()
-
-        when (playOptions.playFromDownloads) {
-            true -> playOptions.mediaSourceId?.let {
-                startDownloadPlayback(
-                    itemId = itemId,
-                    playWhenReady = true,
-                )
-            }
+        val ids = playOptions.ids
+        val index = if (ids.isEmpty()) 0 else playOptions.startIndex
+        val itemId = ids.getOrNull(index) ?: playOptions.mediaSourceId?.toUUIDOrNull()
+            ?: return PlayerException.InvalidPlayOptions()
+        val installQueue = {
+            currentQueue = ids.ifEmpty { listOf(itemId) }
+            currentQueueIndex = index
+            episodeSession.remainingEpisodes = null
+            resetPlaybackFallback()
+            true
+        }
+        return when (playOptions.playFromDownloads) {
+            true -> startDownloadPlayback(itemId = itemId, playWhenReady = true, onPrepared = installQueue)
             else -> startRemotePlayback(
                 itemId = itemId,
                 mediaSourceId = playOptions.mediaSourceId,
@@ -112,10 +112,9 @@ class QueueManager(
                 audioStreamIndex = playOptions.audioStreamIndex,
                 subtitleStreamIndex = playOptions.subtitleStreamIndex,
                 playWhenReady = true,
+                onPrepared = installQueue,
             )
         }
-
-        return null
     }
 
     private suspend fun startDownloadPlayback(
@@ -284,6 +283,44 @@ class QueueManager(
             subtitleStreamIndex = currentMediaSource.selectedSubtitleStreamIndex,
             playWhenReady = currentPlayState.playWhenReady,
         ) == null
+    }
+
+    fun reportedQueue(): List<QueueItem> = currentQueue.mapIndexed { index, id -> QueueItem(id, index.toString()) }
+
+    fun reportedPlaylistItemId(): String = currentQueueIndex.toString()
+
+    suspend fun applyRemotePlay(request: PlayRequest): Boolean = queueTransition.withLock {
+        val ids = request.itemIds.orEmpty()
+        if (ids.isEmpty()) return@withLock false
+        when (request.playCommand) {
+            PlayCommand.PLAY_NOW -> {
+                initializePlaybackQueue(PlayOptions(
+                    ids = ids, mediaSourceId = request.mediaSourceId, startIndex = request.startIndex ?: 0,
+                    startPosition = request.startPositionTicks?.ticks, audioStreamIndex = request.audioStreamIndex,
+                    subtitleStreamIndex = request.subtitleStreamIndex, playFromDownloads = false,
+                )) == null
+            }
+            PlayCommand.PLAY_NEXT, PlayCommand.PLAY_LAST -> {
+                if (currentQueue.isEmpty()) return@withLock false
+                val insertion = if (request.playCommand == PlayCommand.PLAY_NEXT) currentQueueIndex + 1 else currentQueue.size
+                currentQueue = currentQueue.toMutableList().apply { addAll(insertion, ids) }
+                episodeSession.remainingEpisodes = currentQueue.size - currentQueueIndex
+                true
+            }
+            else -> false
+        }
+    }
+
+    suspend fun restartWithAudioNormalization(): Boolean = queueTransition.withLock {
+        val source = getCurrentMediaSourceOrNull() as? RemoteJellyfinMediaSource ?: return@withLock false
+        val state = viewModel.getStateAndPause() ?: return@withLock false
+        val failure = startRemotePlayback(
+            itemId = source.itemId, mediaSourceId = source.id, maxStreamingBitrate = source.maxStreamingBitrate,
+            startTime = state.position, audioStreamIndex = source.selectedAudioStreamIndex,
+            subtitleStreamIndex = source.selectedSubtitleStreamIndex, playWhenReady = state.playWhenReady,
+        )
+        if (failure != null && state.playWhenReady) viewModel.play()
+        failure == null
     }
 
     fun hasPrevious(): Boolean = currentQueue.isNotEmpty() && currentQueueIndex > 0

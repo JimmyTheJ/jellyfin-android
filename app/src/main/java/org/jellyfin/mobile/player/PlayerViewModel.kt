@@ -34,6 +34,18 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.jellyfin.mobile.remote.NativePlaybackRemote
+import org.jellyfin.sdk.Jellyfin
+import org.jellyfin.sdk.api.client.extensions.post
+import org.jellyfin.sdk.api.client.util.ApiSerializer
+import org.jellyfin.sdk.model.api.PlayRequest
+import org.jellyfin.sdk.model.api.PlaystateRequest
+import org.jellyfin.sdk.model.api.PlaystateCommand
 import org.jellyfin.mobile.BuildConfig
 import org.jellyfin.mobile.R
 import org.jellyfin.mobile.app.AppPreferences
@@ -100,7 +112,15 @@ import kotlin.time.Duration.Companion.milliseconds
 class PlayerViewModel(application: Application) : AndroidViewModel(application), KoinComponent, Player.Listener {
     private val apiClient: ApiClient = get()
     private val displayPreferencesApi: DisplayPreferencesApi = apiClient.displayPreferencesApi
-    private val playStateApi: PlayStateApi = apiClient.playStateApi
+    private val playbackApiClient: ApiClient by lazy {
+        get<Jellyfin>().createApi(
+            baseUrl = apiClient.baseUrl, accessToken = apiClient.accessToken,
+            deviceInfo = apiClient.deviceInfo,
+            clientInfo = apiClient.clientInfo.copy(name = "${apiClient.clientInfo.name} Player"),
+        )
+    }
+    private val playStateApi: PlayStateApi get() = playbackApiClient.playStateApi
+    private var remoteReceiverJob: Job? = null
     private val hlsSegmentApi: HlsSegmentApi = apiClient.hlsSegmentApi
     private val userApi: UserApi = apiClient.userApi
 
@@ -293,6 +313,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
      */
     private fun releasePlayer() {
         notificationHelper.dismissNotification()
+        remoteReceiverJob?.cancel()
+        remoteReceiverJob = null
         mediaSession.isActive = false
         mediaSession.release()
         audioPipeline.release()
@@ -335,6 +357,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         mediaSession.setMetadata(jellyfinMediaSource.toMediaMetadata())
 
         if (jellyfinMediaSource is RemoteJellyfinMediaSource) {
+            if (remoteReceiverJob?.isActive != true) {
+                remoteReceiverJob = viewModelScope.launch {
+                    NativePlaybackRemote(playbackApiClient, get()).listen(::handleRemoteMessage)
+                }
+            }
             viewModelScope.launch {
                 player.reportPlaybackStart(jellyfinMediaSource)
             }
@@ -343,6 +370,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     private fun startProgressUpdates() {
         if (mediaSourceOrNull != null && mediaSourceOrNull !is RemoteJellyfinMediaSource) return
+        if (progressUpdateJob?.isActive == true) return
         progressUpdateJob = viewModelScope.launch {
             while (true) {
                 delay(Constants.PLAYER_TIME_UPDATE_RATE)
@@ -400,26 +428,100 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         queueManager.tryRestartPlayback()
     }
 
+    private fun withAudioMode(data: JsonObject): JsonObject = JsonObject(data + ("AudioNormalizationMode" to JsonPrimitive(
+        when (appPreferences.audioNormalizationMode) {
+            AudioNormalizationMode.NIGHT_MODE -> "Night"
+            AudioNormalizationMode.LIGHT -> "Light"
+            AudioNormalizationMode.TV_MOVIES -> "TvMovies"
+            else -> "Off"
+        },
+    )))
+
+    private suspend fun handleRemoteMessage(message: JsonObject) {
+        val player = playerOrNull ?: return
+        if (mediaSourceOrNull !is RemoteJellyfinMediaSource) return
+        val data = message["Data"]?.let { it as? JsonObject } ?: return
+        when (message["MessageType"]?.jsonPrimitive?.contentOrNull) {
+            "Playstate" -> {
+                val request = ApiSerializer.json.decodeFromJsonElement(PlaystateRequest.serializer(), data)
+                when (request.command) {
+                    PlaystateCommand.PAUSE -> pause()
+                    PlaystateCommand.UNPAUSE -> play()
+                    PlaystateCommand.PLAY_PAUSE -> if (player.playWhenReady) pause() else play()
+                    PlaystateCommand.STOP -> { stop(); return }
+                    PlaystateCommand.SEEK -> request.seekPositionTicks?.let { player.seekTo(it.ticks.inWholeMilliseconds.coerceAtLeast(0)) }
+                    PlaystateCommand.REWIND -> rewind()
+                    PlaystateCommand.FAST_FORWARD -> fastForward()
+                    PlaystateCommand.NEXT_TRACK -> queueManager.next()
+                    PlaystateCommand.PREVIOUS_TRACK -> queueManager.previous()
+                }
+            }
+            "Play" -> queueManager.applyRemotePlay(ApiSerializer.json.decodeFromJsonElement(PlayRequest.serializer(), data))
+            "GeneralCommand" -> {
+                val arguments = data["Arguments"] as? JsonObject ?: JsonObject(emptyMap())
+                val index = arguments["Index"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                val stream = AudioManager.STREAM_MUSIC
+                when (data["Name"]?.jsonPrimitive?.contentOrNull) {
+                    "SetVolume" -> arguments["Volume"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.let { setVolume(it.coerceIn(0, 100)) }
+                    "VolumeUp" -> audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
+                    "VolumeDown" -> audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
+                    "Mute" -> audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+                    "Unmute" -> audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
+                    "ToggleMute" -> audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+                    "SetAudioStreamIndex" -> if (index != null && mediaSourceOrNull?.audioStreams?.any { it.index == index } == true) trackSelectionHelper.selectAudioTrack(index)
+                    "SetSubtitleStreamIndex" -> if (index == -1 || index != null && mediaSourceOrNull?.subtitleStreams?.any { it.index == index } == true) trackSelectionHelper.selectSubtitleTrack(requireNotNull(index))
+                    "SetAudioNormalizationMode" -> changeRemoteAudioMode(arguments["Mode"]?.jsonPrimitive?.contentOrNull)
+                }
+            }
+        }
+        playerOrNull?.reportPlaybackState()
+    }
+
+    private suspend fun changeRemoteAudioMode(mode: String?) {
+        val newMode = when (mode) {
+            "Off" -> AudioNormalizationMode.OFF
+            "Light" -> AudioNormalizationMode.LIGHT
+            "TvMovies" -> AudioNormalizationMode.TV_MOVIES
+            "Night" -> AudioNormalizationMode.NIGHT_MODE
+            else -> return
+        }
+        val previous = appPreferences.audioNormalizationMode
+        if (previous == newMode) return
+        appPreferences.audioNormalizationMode = newMode
+        val source = mediaSourceOrNull
+        val changingServerCompression = source?.serverNightCompression == true && newMode != AudioNormalizationMode.NIGHT_MODE ||
+            source?.playMethod == PlayMethod.TRANSCODE && newMode == AudioNormalizationMode.NIGHT_MODE
+        if (changingServerCompression && !queueManager.restartWithAudioNormalization()) {
+            appPreferences.audioNormalizationMode = previous
+        }
+        refreshAudioNormalization()
+    }
+
     private suspend fun Player.reportPlaybackStart(mediaSource: RemoteJellyfinMediaSource) {
         try {
             val isPaused = !isPlaying
             withContext(Dispatchers.IO) {
-                playStateApi.reportPlaybackStart(
-                    PlaybackStartInfo(
-                        itemId = mediaSource.itemId,
-                        playMethod = mediaSource.playMethod,
-                        playSessionId = mediaSource.playSessionId,
-                        liveStreamId = mediaSource.liveStreamId,
-                        audioStreamIndex = mediaSource.selectedAudioStream?.index,
-                        subtitleStreamIndex = mediaSource.selectedSubtitleStream?.index,
-                        isPaused = isPaused,
-                        isMuted = false,
-                        canSeek = true,
-                        positionTicks = mediaSource.startTime.inWholeTicks,
-                        volumeLevel = audioManager.getVolumeLevelPercent(),
-                        repeatMode = RepeatMode.REPEAT_NONE,
-                        playbackOrder = PlaybackOrder.DEFAULT,
-                    ),
+                val startInfo = PlaybackStartInfo(
+                    itemId = mediaSource.itemId,
+                    mediaSourceId = mediaSource.id,
+                    nowPlayingQueue = queueManager.reportedQueue(),
+                    playlistItemId = queueManager.reportedPlaylistItemId(),
+                    playMethod = mediaSource.playMethod,
+                    playSessionId = mediaSource.playSessionId,
+                    liveStreamId = mediaSource.liveStreamId,
+                    audioStreamIndex = mediaSource.selectedAudioStream?.index,
+                    subtitleStreamIndex = mediaSource.selectedSubtitleStreamIndex,
+                    isPaused = isPaused,
+                    isMuted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC),
+                    canSeek = isCurrentMediaItemSeekable,
+                    positionTicks = mediaSource.startTime.inWholeTicks,
+                    volumeLevel = audioManager.getVolumeLevelPercent(),
+                    repeatMode = RepeatMode.REPEAT_NONE,
+                    playbackOrder = PlaybackOrder.DEFAULT,
+                )
+                playbackApiClient.post<Unit>(
+                    pathTemplate = "/Sessions/Playing",
+                    requestBody = withAudioMode(ApiSerializer.json.encodeToJsonElement(PlaybackStartInfo.serializer(), startInfo).jsonObject),
                 )
             }
         } catch (e: ApiClientException) {
@@ -462,22 +564,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             val isPaused = !isPlaying
             try {
                 withContext(Dispatchers.IO) {
-                    playStateApi.reportPlaybackProgress(
-                        PlaybackProgressInfo(
-                            itemId = mediaSource.itemId,
-                            playMethod = mediaSource.playMethod,
-                            playSessionId = mediaSource.playSessionId,
-                            liveStreamId = mediaSource.liveStreamId,
-                            audioStreamIndex = mediaSource.selectedAudioStream?.index,
-                            subtitleStreamIndex = mediaSource.selectedSubtitleStream?.index,
-                            isPaused = isPaused,
-                            isMuted = false,
-                            canSeek = true,
-                            positionTicks = playbackPosition.inWholeTicks,
-                            volumeLevel = (currentVolume - volumeRange.first) * Constants.PERCENT_MAX / volumeRange.width,
-                            repeatMode = RepeatMode.REPEAT_NONE,
-                            playbackOrder = PlaybackOrder.DEFAULT,
-                        ),
+                    val progressInfo = PlaybackProgressInfo(
+                        itemId = mediaSource.itemId,
+                        mediaSourceId = mediaSource.id,
+                        nowPlayingQueue = queueManager.reportedQueue(),
+                        playlistItemId = queueManager.reportedPlaylistItemId(),
+                        playMethod = mediaSource.playMethod,
+                        playSessionId = mediaSource.playSessionId,
+                        liveStreamId = mediaSource.liveStreamId,
+                        audioStreamIndex = mediaSource.selectedAudioStream?.index,
+                        subtitleStreamIndex = mediaSource.selectedSubtitleStreamIndex,
+                        isPaused = isPaused,
+                        isMuted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC),
+                        canSeek = isCurrentMediaItemSeekable,
+                        positionTicks = playbackPosition.inWholeTicks,
+                        volumeLevel = (currentVolume - volumeRange.first) * Constants.PERCENT_MAX / volumeRange.width.coerceAtLeast(1),
+                        repeatMode = RepeatMode.REPEAT_NONE,
+                        playbackOrder = PlaybackOrder.DEFAULT,
+                    )
+                    playbackApiClient.post<Unit>(
+                        pathTemplate = "/Sessions/Playing/Progress",
+                        requestBody = withAudioMode(ApiSerializer.json.encodeToJsonElement(PlaybackProgressInfo.serializer(), progressInfo).jsonObject),
                     )
                 }
             } catch (e: ApiClientException) {
@@ -743,8 +850,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
 
         // Setup or stop regular progress updates
+        if (playbackState == Player.STATE_READY) startProgressUpdates() else stopProgressUpdates()
         if (playbackState == Player.STATE_READY && playWhenReady) {
-            startProgressUpdates()
             if (!playerMenuHelper?.chapterMarkings?.markings.isNullOrEmpty()) {
                 startChapterMarkingUpdates()
             }
@@ -752,7 +859,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 startSkipMediaSegmentUpdates()
             }
         } else {
-            stopProgressUpdates()
             stopChapterMarkingUpdates()
             stopSkipMediaSegmentUpdates()
         }
@@ -788,6 +894,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         super.onPositionDiscontinuity(oldPosition, newPosition, reason)
         playerOrNull?.setWatchedChapterMarkings()
         playerOrNull?.updateSkipMediaSegmentButton()
+        if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+            viewModelScope.launch { playerOrNull?.reportPlaybackState() }
+        }
     }
 
     override fun onAudioSessionIdChanged(audioSessionId: Int) {

@@ -11,6 +11,20 @@ import org.jellyfin.mobile.app.ApiClientController
 import org.jellyfin.mobile.app.AppPreferences
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.sessionApi
+import org.jellyfin.sdk.api.client.extensions.get
+import org.jellyfin.sdk.api.client.extensions.post
+import org.jellyfin.sdk.api.client.extensions.itemsApi
+import org.jellyfin.sdk.api.client.extensions.userViewsApi
+import org.jellyfin.sdk.api.client.util.ApiSerializer
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import org.jellyfin.sdk.model.api.PlayCommand
+import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ItemSortBy
+import org.jellyfin.sdk.model.api.SortOrder
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.GeneralCommand
 import org.jellyfin.sdk.model.api.GeneralCommandType
@@ -27,6 +41,7 @@ class RemoteSessionController(
     data class State(
         val sessions: List<SessionInfoDto> = emptyList(),
         val selectedId: String? = null,
+        val audioModes: Map<String, String> = emptyMap(),
         val connected: Boolean = false,
         val loading: Boolean = true,
         val error: Boolean = false,
@@ -57,10 +72,18 @@ class RemoteSessionController(
         try {
             val api = getClient()
             val user = apiClientController.loadSavedUser() ?: error("No user selected")
-            val sessions = api.sessionApi.getSessions(controllableByUserId = user.userId).content
+            val response = api.get<List<JsonObject>>(
+                pathTemplate = "/Sessions", queryParameters = mapOf("controllableByUserId" to user.userId),
+            ).content
+            val sessions = response.map { ApiSerializer.json.decodeFromJsonElement(SessionInfoDto.serializer(), it) }
                 .filter { it.supportsRemoteControl && it.isActive && it.deviceId != api.deviceInfo.id && it.id != null }
                 .sortedWith(compareByDescending<SessionInfoDto> { it.nowPlayingItem != null }.thenBy { it.deviceName })
-            mutableState.value = mutableState.value.copy(sessions = sessions, connected = true, loading = false, error = false)
+            val modes = response.mapNotNull { session ->
+                val id = session["Id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val mode = (session["PlayState"] as? JsonObject)?.get("AudioNormalizationMode")?.jsonPrimitive?.contentOrNull
+                mode?.let { id to it }
+            }.toMap()
+            mutableState.value = mutableState.value.copy(sessions = sessions, audioModes = modes, connected = true, loading = false, error = false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -79,6 +102,35 @@ class RemoteSessionController(
 
     suspend fun general(command: GeneralCommandType, arguments: Map<String, String> = emptyMap()) = send { api, id ->
         api.sessionApi.sendFullGeneralCommand(id, GeneralCommand(name = command, controllingUserId = UUID(0, 0), arguments = arguments))
+    }
+
+    suspend fun play(items: List<UUID>, command: PlayCommand = PlayCommand.PLAY_NOW, startIndex: Int? = null) = send { api, id ->
+        api.sessionApi.play(sessionId = id, playCommand = command, itemIds = items, startIndex = startIndex)
+    }
+
+    suspend fun audioNormalization(mode: String) = send { api, id ->
+        api.post<Unit>(pathTemplate = "/Sessions/{sessionId}/Command", pathParameters = mapOf("sessionId" to id), requestBody = buildJsonObject {
+            put("Name", "SetAudioNormalizationMode")
+            put("Arguments", buildJsonObject { put("Mode", mode) })
+        })
+    }
+
+    suspend fun queueItems(ids: List<UUID>): List<BaseItemDto> {
+        val api = client ?: return emptyList()
+        val byId = ids.distinct().chunked(100).flatMap { api.itemsApi.getItems(ids = it).content.items }.associateBy { it.id }
+        return ids.mapNotNull(byId::get)
+    }
+
+    suspend fun browse(parent: UUID?, search: String, offset: Int): List<BaseItemDto> {
+        val api = client ?: return emptyList()
+        if (parent == null && search.isBlank()) return if (offset == 0) api.userViewsApi.getUserViews().content.items else emptyList()
+        return api.itemsApi.getItems(
+            parentId = parent.takeIf { search.isBlank() }, searchTerm = search.takeIf { it.isNotBlank() },
+            recursive = search.isNotBlank(),
+            includeItemTypes = if (search.isNotBlank()) listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.EPISODE, BaseItemKind.AUDIO, BaseItemKind.MUSIC_ALBUM) else null,
+            sortBy = listOf(ItemSortBy.SORT_NAME), sortOrder = listOf(SortOrder.ASCENDING),
+            startIndex = offset, limit = 50,
+        ).content.items
     }
 
     private suspend fun send(action: suspend (ApiClient, String) -> Unit) {
