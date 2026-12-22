@@ -27,7 +27,6 @@ import kotlinx.coroutines.launch
 import org.jellyfin.mobile.R
 import org.jellyfin.mobile.utils.Constants
 import org.jellyfin.mobile.utils.createMediaNotificationChannel
-import org.jellyfin.sdk.model.api.GeneralCommandType
 import org.jellyfin.sdk.model.api.PlaystateCommand
 import org.koin.android.ext.android.inject
 import java.util.UUID
@@ -43,8 +42,12 @@ class RemoteControlService : Service() {
     private var artworkItem: UUID? = null
     private var artworkJob: Job? = null
     private val volumeProvider = object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, 100, 0) {
-        override fun onSetVolumeTo(volume: Int) = sendVolume(volume)
-        override fun onAdjustVolume(direction: Int) = sendVolume(currentVolume + direction * 5)
+        override fun onSetVolumeTo(volume: Int) {
+            scope.launch { controller.setVolume(volume) }
+        }
+        override fun onAdjustVolume(direction: Int) {
+            scope.launch { controller.adjustVolume(direction) }
+        }
     }
 
     override fun onCreate() {
@@ -104,11 +107,6 @@ class RemoteControlService : Service() {
         scope.launch { controller.playback(command, ticks) }
     }
 
-    private fun sendVolume(volume: Int) {
-        if (GeneralCommandType.SET_VOLUME !in controller.state.value.target?.supportedCommands.orEmpty()) return
-        scope.launch { controller.general(GeneralCommandType.SET_VOLUME, mapOf("Volume" to volume.coerceIn(0, 100).toString())) }
-    }
-
     private fun updateMediaSession(state: RemoteSessionController.State) {
         val item = state.target?.nowPlayingItem
         val play = state.target?.playState
@@ -125,7 +123,7 @@ class RemoteControlService : Service() {
         mediaSession.setPlaybackState(PlaybackState.Builder().setActions(actions).setState(
             playbackState, play?.positionTicks?.div(10_000) ?: 0L, if (playbackState == PlaybackState.STATE_PLAYING) 1f else 0f,
         ).build())
-        play?.volumeLevel?.let { volumeProvider.currentVolume = it.coerceIn(0, 100) }
+        state.volumeLevel?.let { volumeProvider.currentVolume = it }
 
         if (artworkItem != item?.id) {
             artworkItem = item?.id

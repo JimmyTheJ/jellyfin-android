@@ -7,7 +7,9 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+import android.widget.NumberPicker
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
 import de.Maxr1998.modernpreferences.Preference
 import de.Maxr1998.modernpreferences.PreferencesAdapter
@@ -281,6 +283,33 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
                 }
             }
         }
+        categoryHeader(PREF_CATEGORY_REMOTE) {
+            titleRes = R.string.pref_category_remote
+        }
+        pref(Constants.PREF_REMOTE_VOLUME_STEP) {
+            titleRes = R.string.pref_remote_volume_step
+            summary = getString(R.string.pref_remote_volume_step_summary, appPreferences.remoteVolumeStep)
+            onClick {
+                val picker = NumberPicker(requireContext()).apply {
+                    minValue = 1
+                    maxValue = Constants.PERCENT_MAX
+                    value = appPreferences.remoteVolumeStep
+                    wrapSelectorWheel = false
+                }
+                AlertDialog.Builder(requireContext())
+                    .setTitle(R.string.pref_remote_volume_step)
+                    .setView(picker)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        picker.clearFocus()
+                        appPreferences.remoteVolumeStep = picker.value
+                        summary = getString(R.string.pref_remote_volume_step_summary, picker.value)
+                        requestRebindAndHighlight()
+                    }
+                    .show()
+                false
+            }
+        }
         categoryHeader(PREF_CATEGORY_DOWNLOADS) {
             titleRes = R.string.pref_category_downloads
         }
@@ -323,6 +352,7 @@ class SettingsFragment : Fragment(), BackPressInterceptor {
     companion object {
         const val PREF_CATEGORY_MUSIC_PLAYER = "pref_category_music"
         const val PREF_CATEGORY_VIDEO_PLAYER = "pref_category_video"
+        const val PREF_CATEGORY_REMOTE = "pref_category_remote"
         const val PREF_CATEGORY_DOWNLOADS = "pref_category_downloads"
     }
 }

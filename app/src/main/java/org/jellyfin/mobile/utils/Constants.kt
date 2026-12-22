@@ -25,6 +25,8 @@ object Constants {
     // Preference keys
     const val PREF_SERVER_ID = "pref_server_id"
     const val PREF_USER_ID = "pref_user_id"
+    const val PREF_REMOTE_VOLUME_STEP = "pref_remote_volume_step"
+    const val DEFAULT_REMOTE_VOLUME_STEP = 3
     const val PREF_INSTANCE_URL = "pref_instance_url"
     const val PREF_IGNORE_BATTERY_OPTIMIZATIONS = "pref_ignore_battery_optimizations"
     const val PREF_IGNORE_WEBVIEW_CHECKS = "pref_ignore_webview_checks"

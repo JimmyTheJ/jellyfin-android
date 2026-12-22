@@ -2,13 +2,21 @@ package org.jellyfin.mobile.remote
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -60,7 +68,7 @@ fun RemoteScreen(controller: RemoteSessionController, close: () -> Unit) {
             else if (!state.loading && state.sessions.isEmpty()) Text(stringResource(R.string.remote_no_devices))
             if (state.selectedId != null && target == null) Text(stringResource(R.string.remote_device_unavailable))
             if (target != null) {
-                RemotePlayback(target, state.connected, controller)
+                RemotePlayback(target, state.connected, state.volumeLevel, controller)
                 RemoteExtendedControls(target, state.connected, state.audioModes[target.id], controller)
             } else if (!state.loading && state.sessions.isNotEmpty()) {
                 Text(stringResource(R.string.remote_select_help), textAlign = TextAlign.Center)
@@ -72,7 +80,7 @@ fun RemoteScreen(controller: RemoteSessionController, close: () -> Unit) {
 }
 
 @Composable
-private fun RemotePlayback(target: SessionInfoDto, connected: Boolean, controller: RemoteSessionController) {
+private fun RemotePlayback(target: SessionInfoDto, connected: Boolean, volume: Int?, controller: RemoteSessionController) {
     val item = target.nowPlayingItem
     val play = target.playState
     val scope = rememberCoroutineScope()
@@ -129,20 +137,9 @@ private fun RemotePlayback(target: SessionInfoDto, connected: Boolean, controlle
             Text(stringResource(R.string.remote_next))
         }
     }
-    val volume = play.volumeLevel
     val commands = target.supportedCommands.orEmpty()
-    if (volume != null && GeneralCommandType.SET_VOLUME in commands) {
-        var changing by remember(target.id) { mutableStateOf<Float?>(null) }
-        Text(stringResource(R.string.remote_volume, (changing ?: volume.toFloat()).toInt()))
-        Slider(
-            value = changing ?: volume.toFloat().coerceIn(0f, 100f), valueRange = 0f..100f,
-            onValueChange = { changing = it }, enabled = connected,
-            onValueChangeFinished = {
-                val value = changing?.toInt() ?: volume
-                changing = null
-                scope.launch { controller.general(GeneralCommandType.SET_VOLUME, mapOf("Volume" to value.toString())) }
-            },
-        )
+    if (volume != null) {
+        key(target.id) { RemoteVolumeControls(volume, connected, controller) }
     }
     if (GeneralCommandType.TOGGLE_MUTE in commands || (GeneralCommandType.MUTE in commands && GeneralCommandType.UNMUTE in commands)) {
         OutlinedButton(enabled = connected, onClick = {
@@ -151,6 +148,63 @@ private fun RemotePlayback(target: SessionInfoDto, connected: Boolean, controlle
             scope.launch { controller.general(command) }
         }) { Text(stringResource(if (play.isMuted) R.string.remote_unmute else R.string.remote_mute)) }
     }
+}
+
+@Composable
+private fun RemoteVolumeControls(volume: Int, connected: Boolean, controller: RemoteSessionController) {
+    val scope = rememberCoroutineScope()
+    val step = controller.volumeStep
+    var editing by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(enabled = connected && volume > 0, onClick = {
+            scope.launch { controller.adjustVolume(-1) }
+        }) { Text(stringResource(R.string.remote_volume_decrease, step)) }
+        OutlinedButton(enabled = connected, onClick = { editing = true }) {
+            Text(stringResource(R.string.remote_volume, volume))
+        }
+        OutlinedButton(enabled = connected && volume < 100, onClick = {
+            scope.launch { controller.adjustVolume(1) }
+        }) { Text(stringResource(R.string.remote_volume_increase, step)) }
+    }
+    if (editing) {
+        VolumeEntryDialog(volume, connected, dismiss = { editing = false }, submit = { value ->
+            editing = false
+            scope.launch { controller.setVolume(value) }
+        })
+    }
+}
+
+@Composable
+private fun VolumeEntryDialog(initialVolume: Int, connected: Boolean, dismiss: () -> Unit, submit: (Int) -> Unit) {
+    val initialText = initialVolume.toString()
+    var entry by remember { mutableStateOf(TextFieldValue(initialText, TextRange(0, initialText.length))) }
+    val value = entry.text.toIntOrNull()?.takeIf { it in 0..100 }
+    val focusRequester = remember { FocusRequester() }
+    val applyVolume = { if (connected && value != null) submit(value) }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(stringResource(R.string.remote_set_volume)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(
+                    value = entry,
+                    onValueChange = { if (it.text.length <= 3 && it.text.all(Char::isDigit)) entry = it },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                    label = { Text(stringResource(R.string.remote_volume_percent)) },
+                    singleLine = true,
+                    isError = entry.text.isNotEmpty() && value == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { applyVolume() }),
+                )
+                if (entry.text.isNotEmpty() && value == null) {
+                    Text(stringResource(R.string.remote_volume_range), color = MaterialTheme.colors.error)
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = connected && value != null, onClick = applyVolume) { Text(stringResource(R.string.remote_set)) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(android.R.string.cancel)) } },
+    )
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
 }
 
 private fun remoteTime(ticks: Long): String {

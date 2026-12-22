@@ -1,5 +1,6 @@
 package org.jellyfin.mobile.remote
 
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,11 @@ class RemoteSessionController(
     private val apiClientController: ApiClientController,
     private val preferences: AppPreferences,
 ) {
+    data class VolumeRequest(val percent: Int, val expiresAt: Long) {
+        fun awaitingReport(reported: Int?, now: Long): Boolean =
+            reported != null && reported != percent && now < expiresAt
+    }
+
     data class State(
         val sessions: List<SessionInfoDto> = emptyList(),
         val selectedId: String? = null,
@@ -46,8 +52,12 @@ class RemoteSessionController(
         val connected: Boolean = false,
         val loading: Boolean = true,
         val error: Boolean = false,
+        val volumeRequest: VolumeRequest? = null,
     ) {
         val target: SessionInfoDto? get() = sessions.find { it.id == selectedId }
+        val reportedVolume: Int? get() = target?.takeIf { GeneralCommandType.SET_VOLUME in it.supportedCommands.orEmpty() }
+            ?.playState?.volumeLevel?.coerceIn(0, 100)
+        val volumeLevel: Int? get() = reportedVolume?.let { volumeRequest?.percent ?: it }
     }
 
     private val mutableState = MutableStateFlow(State())
@@ -58,6 +68,7 @@ class RemoteSessionController(
     private var generation = 0L
     var serviceRunning = false
         internal set
+    val volumeStep: Int get() = preferences.remoteVolumeStep
 
     private suspend fun getClient(restoreSelection: Boolean = false): ApiClient {
         val server = preferences.currentServerId ?: error("No server selected")
@@ -101,7 +112,13 @@ class RemoteSessionController(
                 val mode = (session["PlayState"] as? JsonObject)?.get("AudioNormalizationMode")?.jsonPrimitive?.contentOrNull
                 mode?.let { id to it }
             }.toMap()
-            mutableState.value = mutableState.value.copy(sessions = sessions, audioModes = modes, connected = true, loading = false, error = false, needsLogin = false)
+            val updated = mutableState.value.copy(sessions = sessions, audioModes = modes, connected = true, loading = false, error = false, needsLogin = false)
+            // A successful command can precede the target's next playback report.
+            // Keep the requested value briefly so repeated taps accumulate even
+            // when the server still reports the old (or quantized) volume.
+            mutableState.value = updated.copy(volumeRequest = updated.volumeRequest?.takeIf {
+                it.awaitingReport(updated.reportedVolume, SystemClock.elapsedRealtime())
+            })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -109,7 +126,7 @@ class RemoteSessionController(
             if (generation != currentGeneration) return@withLock
             val accountChanged = account != (preferences.currentServerId to preferences.currentUserId)
             mutableState.value = if (accountChanged) State(loading = false, error = true)
-                else mutableState.value.copy(connected = false, loading = false, error = true)
+                else mutableState.value.copy(connected = false, loading = false, error = true, volumeRequest = null)
         }
     }
 
@@ -118,7 +135,9 @@ class RemoteSessionController(
         if (key != (preferences.currentServerId to preferences.currentUserId)) return
         if (sessionId != null && (!state.value.connected || state.value.sessions.none { it.id == sessionId })) return
         preferences.setPreferredRemoteSession(key.first, key.second, sessionId)
-        mutableState.value = mutableState.value.copy(selectedId = sessionId)
+        if (state.value.selectedId != sessionId) {
+            mutableState.value = mutableState.value.copy(selectedId = sessionId, volumeRequest = null)
+        }
     }
 
     fun deactivate() {
@@ -133,6 +152,39 @@ class RemoteSessionController(
     }
 
     suspend fun general(command: GeneralCommandType, arguments: Map<String, String> = emptyMap()) = send { api, id ->
+        sendGeneralCommand(api, id, command, arguments)
+    }
+
+    suspend fun setVolume(percent: Int) = changeVolume { percent }
+
+    suspend fun adjustVolume(direction: Int) {
+        if (direction != -1 && direction != 1) return
+        changeVolume { it + direction * volumeStep }
+    }
+
+    private suspend fun changeVolume(change: (Int) -> Int) = withTarget { api, id ->
+        val current = state.value
+        val volume = current.volumeLevel ?: return@withTarget
+        val percent = change(volume).coerceIn(0, 100)
+        val request = VolumeRequest(percent, SystemClock.elapsedRealtime() + VOLUME_REPORT_TIMEOUT_MS)
+        mutableState.value = current.copy(volumeRequest = request)
+        var sent = false
+        try {
+            withContext(Dispatchers.IO) {
+                sendGeneralCommand(api, id, GeneralCommandType.SET_VOLUME, mapOf("Volume" to percent.toString()))
+            }
+            sent = true
+        } finally {
+            val latest = state.value
+            if (latest.selectedId == id && latest.volumeRequest == request) {
+                mutableState.value = latest.copy(volumeRequest = if (sent) {
+                    request.copy(expiresAt = SystemClock.elapsedRealtime() + VOLUME_REPORT_TIMEOUT_MS)
+                } else null)
+            }
+        }
+    }
+
+    private suspend fun sendGeneralCommand(api: ApiClient, id: String, command: GeneralCommandType, arguments: Map<String, String>) {
         api.sessionApi.sendFullGeneralCommand(id, GeneralCommand(name = command, controllingUserId = UUID(0, 0), arguments = arguments))
     }
 
@@ -175,14 +227,18 @@ class RemoteSessionController(
         }
     }
 
-    private suspend fun send(action: suspend (ApiClient, String) -> Unit) {
+    private suspend fun send(action: suspend (ApiClient, String) -> Unit) = withTarget { api, id ->
+        withContext(Dispatchers.IO) { action(api, id) }
+    }
+
+    private suspend fun withTarget(action: suspend (ApiClient, String) -> Unit) {
         val requested = state.value.target?.id ?: return
         val currentGeneration = generation
         mutex.withLock {
             try {
                 val api = getClient()
                 if (generation != currentGeneration || !state.value.connected || state.value.target?.id != requested) return@withLock
-                withContext(Dispatchers.IO) { action(api, requested) }
+                action(api, requested)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -194,5 +250,9 @@ class RemoteSessionController(
 
     fun imageUrl(item: BaseItemDto): String? = client?.let {
         org.jellyfin.mobile.sessionbrowser.LibraryPageElement.baseItem(it, item).image?.toString()
+    }
+
+    private companion object {
+        const val VOLUME_REPORT_TIMEOUT_MS = 6_000L
     }
 }

@@ -40,6 +40,13 @@ class AppPreferences(context: Context) {
         sharedPreferences.edit { putString("remote_session_${serverId}_$userId", sessionId) }
     }
 
+    var remoteVolumeStep: Int
+        get() = sharedPreferences.getInt(Constants.PREF_REMOTE_VOLUME_STEP, Constants.DEFAULT_REMOTE_VOLUME_STEP)
+            .coerceIn(1, Constants.PERCENT_MAX)
+        set(value) = sharedPreferences.edit {
+            putInt(Constants.PREF_REMOTE_VOLUME_STEP, value.coerceIn(1, Constants.PERCENT_MAX))
+        }
+
     var ignoreBatteryOptimizations: Boolean
         get() = sharedPreferences.getBoolean(Constants.PREF_IGNORE_BATTERY_OPTIMIZATIONS, false)
         set(value) {

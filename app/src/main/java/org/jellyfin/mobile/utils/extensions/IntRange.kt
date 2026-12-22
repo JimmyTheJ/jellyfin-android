@@ -11,5 +11,6 @@ val IntRange.width: Int
 
 @CheckResult
 fun IntRange.scaleInRange(percent: Int): Int {
-    return start + width * percent / Constants.PERCENT_MAX
+    val bounded = percent.coerceIn(0, Constants.PERCENT_MAX)
+    return start + (width * bounded + Constants.PERCENT_MAX / 2) / Constants.PERCENT_MAX
 }
