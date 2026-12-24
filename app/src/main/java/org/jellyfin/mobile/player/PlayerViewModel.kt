@@ -58,6 +58,7 @@ import org.jellyfin.mobile.player.interaction.PlayerMediaSessionCallback
 import org.jellyfin.mobile.player.interaction.PlayerNotificationHelper
 import org.jellyfin.mobile.player.audio.AudioNormalizationMode
 import org.jellyfin.mobile.player.audio.AudioNormalizationPipeline
+import org.jellyfin.mobile.player.audio.NormalizationRenderersFactory
 import org.jellyfin.mobile.player.mediasegments.MediaSegmentAction
 import org.jellyfin.mobile.player.mediasegments.MediaSegmentRepository
 import org.jellyfin.mobile.player.queue.QueueManager
@@ -265,7 +266,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 .build()
             else -> DefaultLoadControl()
         }
-        val renderersFactory = DefaultRenderersFactory(getApplication()).apply {
+        val renderersFactory = NormalizationRenderersFactory(getApplication(), audioPipeline).apply {
             setEnableDecoderFallback(true) // Fallback only works if initialization fails, not decoding at playback time
             val rendererMode = when {
                 fallbackPreferExtensionRenderers -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
@@ -336,12 +337,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     fun refreshAudioNormalization() {
+        val wasLocalNight = audioPipeline.localNight
         applyNormalizationForCurrentMedia()
+        if (!wasLocalNight && audioPipeline.localNight && audioPipeline.encodedOutput) {
+            // Re-select a decoder when an HDMI/offloaded stream bypasses the PCM chain.
+            playerOrNull?.run {
+                stop()
+                prepare()
+            }
+        }
     }
 
     fun load(jellyfinMediaSource: JellyfinMediaSource, exoMediaSource: MediaSource, playWhenReady: Boolean) {
         val player = playerOrNull ?: return
 
+        applyNormalizationForCurrentMedia()
         player.setMediaSource(exoMediaSource)
         player.prepare()
 
@@ -353,8 +363,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         applyMediaSegments(jellyfinMediaSource)
 
         player.playWhenReady = playWhenReady
-
-        applyNormalizationForCurrentMedia()
 
         mediaSession.setMetadata(jellyfinMediaSource.toMediaMetadata())
 

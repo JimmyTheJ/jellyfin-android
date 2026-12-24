@@ -38,6 +38,8 @@ class PlaybackInfoRequestTest {
         PlaybackInfoRequest.serverAppliedNightCompression(
             "/Videos/id/master.m3u8?AudioCodec=aac",
         ) shouldBe false
+        PlaybackInfoRequest.serverAppliedNightCompression("/stream?audiocompression=night&other=1") shouldBe true
+        PlaybackInfoRequest.serverAppliedNightCompression("/stream?AudioCompression=NightExtra") shouldBe false
         PlaybackInfoRequest.serverAppliedNightCompression(null) shouldBe false
     }
 }

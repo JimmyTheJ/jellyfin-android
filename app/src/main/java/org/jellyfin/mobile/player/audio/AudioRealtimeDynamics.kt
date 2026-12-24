@@ -12,7 +12,7 @@ import timber.log.Timber
  */
 object AudioRealtimeDynamics {
     fun create(audioSessionId: Int, mode: String): AudioEffect? {
-        if (!AudioNormalizationMode.isEnabled(mode)) return null
+        if (!AudioNormalizationMode.isEnabled(mode) || mode == AudioNormalizationMode.NIGHT_MODE) return null
 
         return runCatching {
             when {
@@ -29,7 +29,6 @@ object AudioRealtimeDynamics {
             when (mode) {
                 AudioNormalizationMode.LIGHT -> applyLightProfile()
                 AudioNormalizationMode.TV_MOVIES -> applyTvMoviesProfile()
-                AudioNormalizationMode.NIGHT_MODE -> applyNightModeProfile()
                 else -> applyTvMoviesProfile()
             }
         }
@@ -73,35 +72,10 @@ object AudioRealtimeDynamics {
         )
     }
 
-    private fun DynamicsProcessing.applyNightModeProfile() {
-        setLimiterAllChannelsTo(
-            DynamicsProcessing.Limiter(
-                true,
-                true,
-                1,
-                30f,
-                300f,
-                10f,
-                -24f,
-                3f,
-            ),
-        )
-        setPreEqAllChannelsTo(
-            DynamicsProcessing.Eq(true, true, 5).apply {
-                getBand(0).gain = 0f
-                getBand(1).gain = 0.02f
-                getBand(2).gain = 0.03f
-                getBand(3).gain = 0.02f
-                getBand(4).gain = 0f
-            },
-        )
-    }
-
     private fun createEqualizer(audioSessionId: Int, mode: String): Equalizer =
         Equalizer(0, audioSessionId).apply {
             val (b1, b2, b3) = when (mode) {
                 AudioNormalizationMode.LIGHT -> Triple(1, 2, 1)
-                AudioNormalizationMode.NIGHT_MODE -> Triple(3, 4, 3)
                 else -> Triple(2, 3, 2)
             }
             setBandLevel(0, 0)

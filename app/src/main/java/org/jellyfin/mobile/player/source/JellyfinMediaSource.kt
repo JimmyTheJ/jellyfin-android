@@ -33,7 +33,7 @@ sealed class JellyfinMediaSource(
 
     /** True when the server transcode URL applies night-mode dynamic range compression. */
     val serverNightCompression: Boolean
-        get() = PlaybackInfoRequest.serverAppliedNightCompression(sourceInfo.transcodingUrl)
+        get() = playMethod == PlayMethod.TRANSCODE && PlaybackInfoRequest.serverAppliedNightCompression(sourceInfo.transcodingUrl)
 
     var startTime: Duration = playbackDetails?.startTime ?: Duration.ZERO
     val runTime: Duration = sourceInfo.runTimeTicks?.ticks ?: Duration.ZERO

@@ -25,5 +25,6 @@ internal object PlaybackInfoRequest {
     }
 
     fun serverAppliedNightCompression(transcodingUrl: String?): Boolean =
-        transcodingUrl?.contains(NIGHT_QUERY) == true
+        transcodingUrl?.substringAfter('?', "")?.substringBefore('#')?.split('&')
+            ?.any { it.equals(NIGHT_QUERY, ignoreCase = true) } == true
 }

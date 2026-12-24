@@ -10,9 +10,16 @@ import timber.log.Timber
  * Light and TV & movies use a static [LoudnessEnhancer] gain when the server provides
  * [NormalizationGain], and real-time compression otherwise.
  * Night mode uses the server's audio compressor when the stream was encoded with it,
- * and otherwise always uses real-time compression.
+ * and otherwise uses [NightAudioProcessor] before audio reaches the device.
  */
 class AudioNormalizationPipeline {
+    @Volatile
+    internal var localNight = false
+        private set
+
+    @Volatile
+    internal var encodedOutput = false
+
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var realtimeEffect: AudioEffect? = null
     private var audioSessionId: Int = 0
@@ -39,6 +46,8 @@ class AudioNormalizationPipeline {
 
     fun release() {
         releaseEffects()
+        localNight = false
+        encodedOutput = false
         audioSessionId = 0
         mode = AudioNormalizationMode.OFF
         serverGainDb = null
@@ -56,6 +65,8 @@ class AudioNormalizationPipeline {
         realtimeEffect?.release()
         realtimeEffect = null
         disableLoudnessEnhancer()
+        localNight = mode == AudioNormalizationMode.NIGHT_MODE && !serverNightCompression
+        if (localNight) return
 
         if (!AudioNormalizationMode.isEnabled(mode)) {
             Timber.d("Audio normalization disabled")

@@ -120,8 +120,8 @@
     <string name="audio_normalization_light_summary">Gentle leveling when server loudness data is unavailable</string>
     <string name="audio_normalization_tv_movies">TV &amp; movies (dynamic range compression)</string>
     <string name="audio_normalization_tv_movies_summary">Moderate compression for movies and TV shows without server scan data</string>
-    <string name="audio_normalization_night_mode">Night mode (maximum compression)</string>
-    <string name="audio_normalization_night_mode_summary">Strongest compression for very quiet listening. The server compresses the audio while copying video when it supports it.</string>
+    <string name="audio_normalization_night_mode">Night mode</string>
+    <string name="audio_normalization_night_mode_summary">Raises quiet dialogue and limits sudden loud sounds. Runs on your device when the server hasn’t already processed the audio.</string>
     <string name="network_buffer_auto">Auto</string>
     <string name="network_buffer_auto_description">Default buffer, suitable for most playback scenarios</string>
     <string name="network_buffer_large">Large</string>
