@@ -24,7 +24,6 @@ import kotlinx.coroutines.launch
 import org.jellyfin.mobile.R
 import org.jellyfin.sdk.model.api.GeneralCommandType
 import org.jellyfin.sdk.model.api.PlaystateCommand
-import org.jellyfin.sdk.model.api.SessionInfoDto
 import java.util.Locale
 
 @Composable
@@ -65,11 +64,11 @@ fun RemoteScreen(controller: RemoteSessionController, close: () -> Unit) {
             if (state.loading) CircularProgressIndicator()
             if (state.error) Text(stringResource(R.string.remote_connection_error), color = MaterialTheme.colors.error)
             if (state.needsLogin) Text(stringResource(R.string.remote_login_required))
-            else if (!state.loading && state.sessions.isEmpty()) Text(stringResource(R.string.remote_no_devices))
-            if (state.selectedId != null && target == null) Text(stringResource(R.string.remote_device_unavailable))
+            else if (state.connected && state.sessions.isEmpty()) Text(stringResource(R.string.remote_no_devices))
+            if (state.connected && state.selectedId != null && target == null) Text(stringResource(R.string.remote_device_unavailable))
             if (target != null) {
                 RemotePlayback(target, state.connected, state.volumeLevel, controller)
-                RemoteExtendedControls(target, state.connected, state.audioModes[target.id], controller)
+                RemoteExtendedControls(target, state.connected, target.playState?.audioNormalizationMode, controller)
             } else if (!state.loading && state.sessions.isNotEmpty()) {
                 Text(stringResource(R.string.remote_select_help), textAlign = TextAlign.Center)
             }
@@ -80,7 +79,7 @@ fun RemoteScreen(controller: RemoteSessionController, close: () -> Unit) {
 }
 
 @Composable
-private fun RemotePlayback(target: SessionInfoDto, connected: Boolean, volume: Int?, controller: RemoteSessionController) {
+private fun RemotePlayback(target: RemoteSession, connected: Boolean, volume: Int?, controller: RemoteSessionController) {
     val item = target.nowPlayingItem
     val play = target.playState
     val scope = rememberCoroutineScope()

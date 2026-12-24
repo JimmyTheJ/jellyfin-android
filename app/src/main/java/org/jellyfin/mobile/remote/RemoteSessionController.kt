@@ -16,12 +16,9 @@ import org.jellyfin.sdk.api.client.extensions.get
 import org.jellyfin.sdk.api.client.extensions.post
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.api.client.extensions.userViewsApi
-import org.jellyfin.sdk.api.client.util.ApiSerializer
-import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import org.jellyfin.sdk.model.api.PlayCommand
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemSortBy
@@ -30,7 +27,6 @@ import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.GeneralCommand
 import org.jellyfin.sdk.model.api.GeneralCommandType
 import org.jellyfin.sdk.model.api.PlaystateCommand
-import org.jellyfin.sdk.model.api.SessionInfoDto
 import timber.log.Timber
 import java.util.UUID
 
@@ -45,16 +41,15 @@ class RemoteSessionController(
     }
 
     data class State(
-        val sessions: List<SessionInfoDto> = emptyList(),
+        val sessions: List<RemoteSession> = emptyList(),
         val selectedId: String? = null,
-        val audioModes: Map<String, String> = emptyMap(),
         val needsLogin: Boolean = false,
         val connected: Boolean = false,
         val loading: Boolean = true,
         val error: Boolean = false,
         val volumeRequest: VolumeRequest? = null,
     ) {
-        val target: SessionInfoDto? get() = sessions.find { it.id == selectedId }
+        val target: RemoteSession? get() = sessions.find { it.id == selectedId }
         val reportedVolume: Int? get() = target?.takeIf { GeneralCommandType.SET_VOLUME in it.supportedCommands.orEmpty() }
             ?.playState?.volumeLevel?.coerceIn(0, 100)
         val volumeLevel: Int? get() = reportedVolume?.let { volumeRequest?.percent ?: it }
@@ -99,20 +94,13 @@ class RemoteSessionController(
             val user = apiClientController.loadSavedUser()?.takeIf { it.id == account?.second && it.serverId == account?.first }
                 ?: error("No user selected")
             val response = withContext(Dispatchers.IO) {
-                api.get<List<JsonObject>>(
+                api.get<JsonArray>(
                     pathTemplate = "/Sessions", queryParameters = mapOf("controllableByUserId" to user.userId),
                 ).content
             }
             if (generation != currentGeneration || account != (preferences.currentServerId to preferences.currentUserId)) return@withLock
-            val sessions = response.map { ApiSerializer.json.decodeFromJsonElement(SessionInfoDto.serializer(), it) }
-                .filter { it.supportsRemoteControl && it.isActive && !apiClientController.isLocalDevice(it.deviceId, user.userId) && it.id != null }
-                .sortedWith(compareByDescending<SessionInfoDto> { it.nowPlayingItem != null }.thenBy { it.deviceName })
-            val modes = response.mapNotNull { session ->
-                val id = session["Id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val mode = (session["PlayState"] as? JsonObject)?.get("AudioNormalizationMode")?.jsonPrimitive?.contentOrNull
-                mode?.let { id to it }
-            }.toMap()
-            val updated = mutableState.value.copy(sessions = sessions, audioModes = modes, connected = true, loading = false, error = false, needsLogin = false)
+            val sessions = decodeRemoteSessions(response) { apiClientController.isLocalDevice(it, user.userId) }
+            val updated = mutableState.value.copy(sessions = sessions, connected = true, loading = false, error = false, needsLogin = false)
             // A successful command can precede the target's next playback report.
             // Keep the requested value briefly so repeated taps accumulate even
             // when the server still reports the old (or quantized) volume.

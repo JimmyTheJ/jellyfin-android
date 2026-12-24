@@ -18,11 +18,10 @@ import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.GeneralCommandType
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PlayCommand
-import org.jellyfin.sdk.model.api.SessionInfoDto
 import java.util.UUID
 
 @Composable
-fun RemoteExtendedControls(target: SessionInfoDto, connected: Boolean, audioMode: String?, controller: RemoteSessionController) {
+fun RemoteExtendedControls(target: RemoteSession, connected: Boolean, audioMode: String?, controller: RemoteSessionController) {
     val scope = rememberCoroutineScope()
     var dialog by remember(target.id) { mutableStateOf<String?>(null) }
     val commands = target.supportedCommands.orEmpty()
@@ -96,7 +95,7 @@ private fun <T> RemoteChoices(title: String, choices: List<Pair<T, String>>, sel
 }
 
 @Composable
-private fun RemoteQueueDialog(target: SessionInfoDto, controller: RemoteSessionController, dismiss: () -> Unit) {
+private fun RemoteQueueDialog(target: RemoteSession, controller: RemoteSessionController, dismiss: () -> Unit) {
     val queue = target.nowPlayingQueue.orEmpty()
     val scope = rememberCoroutineScope()
     var titles by remember { mutableStateOf<Map<UUID, String>>(emptyMap()) }
@@ -126,7 +125,7 @@ private fun RemoteQueueDialog(target: SessionInfoDto, controller: RemoteSessionC
 }
 
 @Composable
-private fun RemoteLibraryDialog(controller: RemoteSessionController, target: SessionInfoDto, dismiss: () -> Unit) {
+private fun RemoteLibraryDialog(controller: RemoteSessionController, target: RemoteSession, dismiss: () -> Unit) {
     var search by remember { mutableStateOf("") }
     var parents by remember { mutableStateOf<List<BaseItemDto>>(emptyList()) }
     var results by remember { mutableStateOf<List<BaseItemDto>>(emptyList()) }

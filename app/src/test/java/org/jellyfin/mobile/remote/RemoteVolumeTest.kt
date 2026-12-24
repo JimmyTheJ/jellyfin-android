@@ -3,13 +3,13 @@ package org.jellyfin.mobile.remote
 import io.kotest.matchers.shouldBe
 import org.jellyfin.mobile.utils.extensions.scaleInRange
 import org.jellyfin.sdk.api.client.util.ApiSerializer
-import org.jellyfin.sdk.model.api.SessionInfoDto
+import kotlinx.serialization.json.JsonArray
 import org.junit.jupiter.api.Test
 
 class RemoteVolumeTest {
     private fun state(reported: Int, supported: Boolean = true) = RemoteSessionController.State(
-        sessions = listOf(ApiSerializer.json.decodeFromString<SessionInfoDto>(
-            """{
+        sessions = decodeRemoteSessions(ApiSerializer.json.decodeFromString<JsonArray>(
+            """[{
                 "Id":"target", "UserId":"00000000-0000-0000-0000-000000000001",
                 "LastActivityDate":"2026-01-01T00:00:00", "LastPlaybackCheckIn":"2026-01-01T00:00:00",
                 "IsActive":true, "SupportsMediaControl":true, "SupportsRemoteControl":true,
@@ -17,8 +17,8 @@ class RemoteVolumeTest {
                 "SupportedCommands":${if (supported) "[\"SetVolume\"]" else "[]"},
                 "PlayState":{"PositionTicks":0,"CanSeek":true,"IsPaused":false,"IsMuted":false,
                     "VolumeLevel":$reported,"PlayMethod":"DirectPlay","RepeatMode":"RepeatNone","PlaybackOrder":"Default"}
-            }""",
-        )),
+            }]""",
+        )) { false },
         selectedId = "target",
         connected = true,
     )
