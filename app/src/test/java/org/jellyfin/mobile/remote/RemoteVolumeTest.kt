@@ -1,22 +1,23 @@
 package org.jellyfin.mobile.remote
 
 import io.kotest.matchers.shouldBe
+import org.jellyfin.mobile.player.VolumeSteps
 import org.jellyfin.mobile.utils.extensions.scaleInRange
 import org.jellyfin.sdk.api.client.util.ApiSerializer
 import kotlinx.serialization.json.JsonArray
 import org.junit.jupiter.api.Test
 
 class RemoteVolumeTest {
-    private fun state(reported: Int, supported: Boolean = true) = RemoteSessionController.State(
+    private fun state(reported: Int, stepped: Boolean = true) = RemoteSessionController.State(
         sessions = decodeRemoteSessions(ApiSerializer.json.decodeFromString<JsonArray>(
             """[{
                 "Id":"target", "UserId":"00000000-0000-0000-0000-000000000001",
                 "LastActivityDate":"2026-01-01T00:00:00", "LastPlaybackCheckIn":"2026-01-01T00:00:00",
                 "IsActive":true, "SupportsMediaControl":true, "SupportsRemoteControl":true,
                 "HasCustomDeviceName":false, "PlayableMediaTypes":["Video"],
-                "SupportedCommands":${if (supported) "[\"SetVolume\"]" else "[]"},
+                "SupportedCommands":["SetVolume","VolumeUp","VolumeDown"],
                 "PlayState":{"PositionTicks":0,"CanSeek":true,"IsPaused":false,"IsMuted":false,
-                    "VolumeLevel":$reported,"PlayMethod":"DirectPlay","RepeatMode":"RepeatNone","PlaybackOrder":"Default"}
+                    "SupportsVolumeAdjustment":$stepped,"VolumeLevel":$reported,"PlayMethod":"DirectPlay","RepeatMode":"RepeatNone","PlaybackOrder":"Default"}
             }]""",
         )) { false },
         selectedId = "target",
@@ -24,22 +25,35 @@ class RemoteVolumeTest {
     )
 
     @Test
-    fun `requested volume is used for subsequent changes while server report is stale`() {
-        val request = RemoteSessionController.VolumeRequest(43, 6_000)
-        val pending = state(40).copy(volumeRequest = request)
-        pending.reportedVolume shouldBe 40
-        pending.volumeLevel shouldBe 43
-        request.awaitingReport(40, 2_000) shouldBe true
-        pending.copy(volumeRequest = RemoteSessionController.VolumeRequest(46, 6_000)).volumeLevel shouldBe 46
+    fun `stale reports cannot change a delta or predict the display`() {
+        for (reported in listOf(23, 39, 100)) {
+            val remote = state(reported)
+            remote.volumeLevel shouldBe reported
+            val target = requireNotNull(remote.target)
+            target.volumeCommand(1, 3).toString() shouldBe """{"Name":"AdjustVolume","Arguments":{"Delta":"3"}}"""
+            target.volumeCommand(-1, 3).toString() shouldBe """{"Name":"AdjustVolume","Arguments":{"Delta":"-3"}}"""
+            target.volumeCommand(0, 3) shouldBe null
+            remote.copy(connected = false).volumeLevel shouldBe null
+        }
     }
 
     @Test
-    fun `volume request clears when acknowledged unavailable or expired`() {
-        val request = RemoteSessionController.VolumeRequest(43, 6_000)
-        request.awaitingReport(43, 2_000) shouldBe false
-        request.awaitingReport(null, 2_000) shouldBe false
-        request.awaitingReport(40, 6_000) shouldBe false
-        state(40, supported = false).copy(volumeRequest = request).volumeLevel shouldBe null
+    fun `legacy players receive native relative commands`() {
+        val target = requireNotNull(state(39, stepped = false).target)
+        target.volumeCommand(1, 3).toString() shouldBe """{"Name":"VolumeUp"}"""
+        target.volumeCommand(-1, 3).toString() shouldBe """{"Name":"VolumeDown"}"""
+        target.copy(supportedCommands = emptyList()).volumeCommand(1, 3) shouldBe null
+    }
+
+    @Test
+    fun `small adjustments accumulate and external changes reset the base`() {
+        val steps = VolumeSteps()
+        steps.resolve(0..15, 6, 3, true) shouldBe 6
+        steps.resolve(0..15, 6, 3, true) shouldBe 7
+        steps.resolve(0..15, 12, -3, true) shouldBe 12
+        steps.resolve(0..15, 12, -3, true) shouldBe 11
+        steps.resolve(0..100, 39, 3, true) shouldBe 42
+        steps.resolve(0..100, 42, 26, false) shouldBe 26
     }
 
     @Test

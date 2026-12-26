@@ -73,7 +73,6 @@ import org.jellyfin.mobile.utils.Constants.SUPPORTED_VIDEO_PLAYER_PLAYBACK_ACTIO
 import org.jellyfin.mobile.utils.applyDefaultAudioAttributes
 import org.jellyfin.mobile.utils.applyDefaultLocalAudioAttributes
 import org.jellyfin.mobile.utils.extensions.end
-import org.jellyfin.mobile.utils.extensions.scaleInRange
 import org.jellyfin.mobile.utils.extensions.start
 import org.jellyfin.mobile.utils.getVolumeLevelPercent
 import org.jellyfin.mobile.utils.getVolumeRange
@@ -438,14 +437,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         queueManager.tryRestartPlayback()
     }
 
-    private fun withAudioMode(data: JsonObject): JsonObject = JsonObject(data + ("AudioNormalizationMode" to JsonPrimitive(
-        when (appPreferences.audioNormalizationMode) {
+    private fun withRemoteState(data: JsonObject): JsonObject {
+        val mode = when (appPreferences.audioNormalizationMode) {
             AudioNormalizationMode.NIGHT_MODE -> "Night"
             AudioNormalizationMode.LIGHT -> "Light"
             AudioNormalizationMode.TV_MOVIES -> "TvMovies"
             else -> "Off"
-        },
-    )))
+        }
+        return JsonObject(data + mapOf(
+            "SupportsVolumeAdjustment" to JsonPrimitive(!audioManager.isVolumeFixed),
+            "AudioNormalizationMode" to JsonPrimitive(mode),
+        ))
+    }
 
     private suspend fun handleRemoteMessage(message: JsonObject) {
         val player = playerOrNull ?: return
@@ -475,6 +478,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 val index = arguments["Index"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                 val stream = AudioManager.STREAM_MUSIC
                 when (data["Name"]?.jsonPrimitive?.contentOrNull) {
+                    "AdjustVolume" -> arguments["Delta"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                        ?.takeIf { it != 0 && it in -100..100 }?.let { setVolume(it, relative = true) }
                     "SetVolume" -> arguments["Volume"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.let { setVolume(it.coerceIn(0, 100)) }
                     "VolumeUp" -> audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
                     "VolumeDown" -> audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
@@ -529,7 +534,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             repeatMode = RepeatMode.REPEAT_NONE,
             playbackOrder = PlaybackOrder.DEFAULT,
         )
-        val body = withAudioMode(ApiSerializer.json.encodeToJsonElement(PlaybackStartInfo.serializer(), info).jsonObject)
+        val body = withRemoteState(ApiSerializer.json.encodeToJsonElement(PlaybackStartInfo.serializer(), info).jsonObject)
         try {
             playbackReportMutex.withLock {
                 if (mediaSourceOrNull?.playSessionId != mediaSource.playSessionId) return
@@ -588,7 +593,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             repeatMode = RepeatMode.REPEAT_NONE,
             playbackOrder = PlaybackOrder.DEFAULT,
         )
-        val body = withAudioMode(ApiSerializer.json.encodeToJsonElement(PlaybackProgressInfo.serializer(), info).jsonObject)
+        val body = withRemoteState(ApiSerializer.json.encodeToJsonElement(PlaybackProgressInfo.serializer(), info).jsonObject)
         try {
             playbackReportMutex.withLock {
                 if (mediaSourceOrNull?.playSessionId != mediaSource.playSessionId || playerOrNull == null) return
@@ -835,11 +840,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         releasePlayer()
     }
 
-    private fun setVolume(percent: Int) {
+    private val volumeSteps = VolumeSteps()
+
+    private fun setVolume(percent: Int, relative: Boolean = false) {
         if (audioManager.isVolumeFixed) return
         val stream = AudioManager.STREAM_MUSIC
         val volumeRange = audioManager.getVolumeRange(stream)
-        val scaled = volumeRange.scaleInRange(percent)
+        val scaled = volumeSteps.resolve(volumeRange, audioManager.getStreamVolume(stream), percent, relative)
         audioManager.setStreamVolume(stream, scaled, 0)
     }
 

@@ -5,6 +5,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -33,6 +35,7 @@ data class RemotePlayState(
     val isPaused: Boolean,
     val isMuted: Boolean,
     val volumeLevel: Int?,
+    val supportsVolumeAdjustment: Boolean,
     val audioStreamIndex: Int?,
     val subtitleStreamIndex: Int?,
     val mediaSourceId: String?,
@@ -69,6 +72,7 @@ private fun decodePlayState(state: JsonObject) = RemotePlayState(
     canSeek = state.field("CanSeek")?.booleanOrNull == true,
     isPaused = state.field("IsPaused")?.booleanOrNull == true,
     isMuted = state.field("IsMuted")?.booleanOrNull == true,
+    supportsVolumeAdjustment = state.field("SupportsVolumeAdjustment")?.booleanOrNull == true,
     volumeLevel = state.field("VolumeLevel")?.intOrNull,
     audioStreamIndex = state.field("AudioStreamIndex")?.intOrNull,
     subtitleStreamIndex = state.field("SubtitleStreamIndex")?.intOrNull,
@@ -94,4 +98,20 @@ private inline fun <reified T> decodeOptional(element: JsonElement): T? = try {
     remoteJson.decodeFromJsonElement<T>(element)
 } catch (_: IllegalArgumentException) {
     null
+}
+
+internal fun RemoteSession.volumeCommand(direction: Int, step: Int): JsonObject? {
+    val native = when (direction) {
+        1 -> GeneralCommandType.VOLUME_UP
+        -1 -> GeneralCommandType.VOLUME_DOWN
+        else -> return null
+    }
+    if (playState?.supportsVolumeAdjustment == true && step in 1..100) {
+        return buildJsonObject {
+            put("Name", "AdjustVolume")
+            put("Arguments", buildJsonObject { put("Delta", (direction * step).toString()) })
+        }
+    }
+    if (native !in supportedCommands) return null
+    return buildJsonObject { put("Name", if (direction > 0) "VolumeUp" else "VolumeDown") }
 }

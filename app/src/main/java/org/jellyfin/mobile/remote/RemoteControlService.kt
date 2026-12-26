@@ -22,7 +22,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jellyfin.mobile.R
 import org.jellyfin.mobile.utils.Constants
@@ -72,7 +71,7 @@ class RemoteControlService : Service() {
         scope.launch {
             while (true) {
                 controller.refresh(restoreSelection = false)
-                delay(2_000)
+                controller.awaitNextRefresh()
             }
         }
         scope.launch {

@@ -138,7 +138,7 @@ private fun RemotePlayback(target: RemoteSession, connected: Boolean, volume: In
     }
     val commands = target.supportedCommands.orEmpty()
     if (volume != null) {
-        key(target.id) { RemoteVolumeControls(volume, connected, controller) }
+        key(target.id) { RemoteVolumeControls(target, volume, connected, controller) }
     }
     if (GeneralCommandType.TOGGLE_MUTE in commands || (GeneralCommandType.MUTE in commands && GeneralCommandType.UNMUTE in commands)) {
         OutlinedButton(enabled = connected, onClick = {
@@ -150,20 +150,21 @@ private fun RemotePlayback(target: RemoteSession, connected: Boolean, volume: In
 }
 
 @Composable
-private fun RemoteVolumeControls(volume: Int, connected: Boolean, controller: RemoteSessionController) {
+private fun RemoteVolumeControls(target: RemoteSession, volume: Int, connected: Boolean, controller: RemoteSessionController) {
     val scope = rememberCoroutineScope()
     val step = controller.volumeStep
+    val stepped = target.playState?.supportsVolumeAdjustment == true
     var editing by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(enabled = connected && volume > 0, onClick = {
+        OutlinedButton(enabled = connected && (stepped || GeneralCommandType.VOLUME_DOWN in target.supportedCommands), onClick = {
             scope.launch { controller.adjustVolume(-1) }
-        }) { Text(stringResource(R.string.remote_volume_decrease, step)) }
-        OutlinedButton(enabled = connected, onClick = { editing = true }) {
+        }) { Text(if (stepped) stringResource(R.string.remote_volume_decrease, step) else "−") }
+        OutlinedButton(enabled = connected && GeneralCommandType.SET_VOLUME in target.supportedCommands, onClick = { editing = true }) {
             Text(stringResource(R.string.remote_volume, volume))
         }
-        OutlinedButton(enabled = connected && volume < 100, onClick = {
+        OutlinedButton(enabled = connected && (stepped || GeneralCommandType.VOLUME_UP in target.supportedCommands), onClick = {
             scope.launch { controller.adjustVolume(1) }
-        }) { Text(stringResource(R.string.remote_volume_increase, step)) }
+        }) { Text(if (stepped) stringResource(R.string.remote_volume_increase, step) else "+") }
     }
     if (editing) {
         VolumeEntryDialog(volume, connected, dismiss = { editing = false }, submit = { value ->
